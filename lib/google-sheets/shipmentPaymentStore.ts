@@ -20,8 +20,13 @@ export async function readShipmentPayments(): Promise<ShipmentPayment[]> {
       throw new Error('A shipment payment is invalid. Check the Shipment Payments sheet.');
     }
     const previous = entries.get(id);
-    if (previous && (previous.requestSignature !== payment.requestSignature
-      || JSON.stringify(previous.allocations) !== JSON.stringify(payment.allocations))) throw new Error('Conflicting shipment payment IDs. Check the payment ledger.');
+    if (previous) {
+      if (previous.requestSignature !== payment.requestSignature) throw new Error('Conflicting shipment payment IDs. Check the payment ledger.');
+      const a = previous.revision ?? 0, b = payment.revision ?? 0;
+      // A duplicate row left behind by an interrupted edit: the newest revision wins.
+      if (a === b && JSON.stringify(previous.allocations) !== JSON.stringify(payment.allocations)) throw new Error('Conflicting shipment payment IDs. Check the payment ledger.');
+      if (b < a) continue;
+    }
     entries.set(id, payment);
   }
   return [...entries.values()];

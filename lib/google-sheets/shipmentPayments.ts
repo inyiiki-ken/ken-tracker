@@ -11,7 +11,8 @@ import { createHash } from 'crypto';
 import { readShipmentPayments, PAYMENT_HEADERS, PAYMENT_TAB } from './shipmentPaymentStore';
 import { groupAccounts, accountBatchIdentity, creditOverridePrefix } from '@/lib/accountsLedger';
 import { fulfilmentStage } from '@/lib/fulfilment';
-import { allocatePayment, paymentFingerprint, type ShipmentPayment, type ShipmentPaymentInput } from '@/lib/shipmentPayments';
+import { allocatePayment, paymentFingerprint, type ShipmentPayment, type ShipmentPaymentInput, type ShipmentPaymentUpdateInput } from '@/lib/shipmentPayments';
+import type { DatabaseRowType } from '@/types';
 
 const ROLES = ['super_admin', 'admin', 'accounts'];
 let chain: Promise<unknown> = Promise.resolve();
@@ -69,6 +70,144 @@ export async function setShipmentStoreCredit(input: {
   invalidateActiveRows();
 }
 
+type Db = Awaited<ReturnType<typeof readDatabase>>;
+
+/** Payments link to items by Row Key; give older rows one before linking. */
+async function ensureRowKeys(db: Db, selected: DatabaseRowType[]): Promise<void> {
+  const missing = selected.filter(r => !r.rowKey);
+  if (!missing.length) return;
+  await ensureOptionalColumns(db.sheet, [{ rowKey: 'required' }]);
+  const updates = missing.map(r => {
+    const key = newRowKey();
+    const expect = { ...databaseRecordToRow({ minerName: r.minerName, itemDescription: r.itemDescription,
+      dateOfLive: r.dateOfLive, orderId: r.orderId }, db.headers, db.aliases), [DATABASE_HEADERS.rowKey]: '' };
+    r.rowKey = key;
+    return { rowNumber: r.id, patch: { [DATABASE_HEADERS.rowKey]: key }, expect };
+  });
+  if (await writeRowsByCells(db.sheet, updates) !== missing.length) throw new Error('Could not identify every item. Refresh and retry.');
+}
+
+const money = (n: number) => `AED ${n.toFixed(2)}`;
+const validDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d).toISOString().slice(0, 10) === d;
+const validAmount = (n: number) => Number.isFinite(n) && n > 0 && n <= 100000000 && Math.abs(n * 100 - Math.round(n * 100)) <= 0.00001;
+
+/** Rewrites every sheet row holding this payment (duplicate rows from retried
+ * appends included), so the reader never sees two versions. */
+async function writePayment(payment: ShipmentPayment): Promise<void> {
+  const serialized = JSON.stringify(payment);
+  if (serialized.length > 45000) throw new Error('Too many item details for one payment. Select a smaller set of items.');
+  const tab = await getAppTab(PAYMENT_TAB, PAYMENT_HEADERS);
+  const rows = (await tab.getRows()).filter(r => String(r.get('Payment ID') || '').trim() === payment.id);
+  if (!rows.length) throw new Error('Payment not found. Refresh and try again.');
+  for (const row of rows) { row.set('Payment JSON', serialized); await row.save(); }
+  invalidateActiveRows();
+}
+
+async function currentPayment(id: string, revision: number): Promise<ShipmentPayment> {
+  const payment = (await readShipmentPayments()).find(p => p.id === id);
+  if (!payment) throw new Error('Payment not found. Refresh and try again.');
+  if ((payment.revision ?? 0) !== revision) throw new Error('Payment changed since you opened it. Refresh and try again.');
+  if (payment.deletedAt) throw new Error('Payment was already deleted. Refresh and try again.');
+  return payment;
+}
+
+export async function updateShipmentPayment(input: ShipmentPaymentUpdateInput): Promise<ShipmentPayment> {
+  const email = await requireRole(ROLES);
+  const run = async () => {
+    if (!validAmount(input.amountAED) || !validDate(input.date) || !input.method?.trim() || input.method.length > 100
+      || (input.reference || '').length > 500 || !['shipment', 'items'].includes(input.scope)
+      || (input.items !== null && (!Array.isArray(input.items) || !input.items.length || input.items.length > 500))) {
+      throw new Error('Check the payment amount, date and selected items.');
+    }
+    const old = await currentPayment(input.id, input.revision);
+    let allocations: ShipmentPayment['allocations'];
+    const changes: string[] = [];
+    if (input.items) {
+      const db = await readDatabase();
+      const customer = groupAccounts(db.records).get(old.accountKey);
+      if (!customer) throw new Error('Customer changed. Refresh and try again.');
+      const tz = await paymentTimezoneOffset();
+      const live = customer.filter(r => fulfilmentStage(r.status) !== 'excluded');
+      // Same shipment only: the batches holding the payment's items now, or the one it was paid for.
+      const allowed = new Set([old.batchKey, ...live.filter(r => old.allocations.some(a => a.rowKey === r.rowKey))
+        .map(r => accountBatchIdentity(r, tz).key)]);
+      const selected = input.items.map(ref => {
+        const matches = db.records.filter(r => ref.rowKey ? r.rowKey === ref.rowKey : r.id === ref.id);
+        const r = matches[0];
+        if (matches.length !== 1 || !live.includes(r) || !allowed.has(accountBatchIdentity(r, tz).key)
+          || paymentFingerprint(r) !== ref.fingerprint) throw new Error('Selected items changed. Refresh and try again.');
+        return r;
+      });
+      if (new Set(selected.map(r => r.id)).size !== selected.length) throw new Error('An item was selected twice.');
+      await ensureRowKeys(db, selected);
+      allocations = allocatePayment(input.amountAED, selected);
+      const before = old.allocations.map(a => a.rowKey).sort().join(), after = allocations.map(a => a.rowKey).sort().join();
+      if (before !== after || old.scope !== input.scope) {
+        changes.push(`Items: ${old.allocations.length} → ${allocations.length} (${input.scope === 'shipment' ? 'whole shipment' : 'selected items'})`);
+      }
+    } else {
+      // Same items: re-share the amount over them exactly as a new payment would.
+      allocations = allocatePayment(input.amountAED, old.allocations.map(a => ({ rowKey: a.rowKey, itemDescription: a.description }) as DatabaseRowType));
+    }
+    if (Math.round(old.amountAED * 100) !== Math.round(input.amountAED * 100)) changes.push(`Amount: ${money(old.amountAED)} → ${money(input.amountAED)}`);
+    if (old.method !== input.method.trim()) changes.push(`Method: ${old.method} → ${input.method.trim()}`);
+    if (old.date !== input.date) changes.push(`Date: ${old.date} → ${input.date}`);
+    if (old.reference !== input.reference.trim()) changes.push(`Reference: ${old.reference || '(none)'} → ${input.reference.trim() || '(none)'}`);
+    if (!changes.length) return old;
+    const payment: ShipmentPayment = {
+      ...old, amountAED: input.amountAED, method: input.method.trim(), date: input.date, reference: input.reference.trim(),
+      scope: input.items ? input.scope : old.scope, allocations, revision: (old.revision ?? 0) + 1,
+      edits: [...(old.edits || []), { at: new Date().toISOString(), by: email || 'Staff', changes }],
+    };
+    await writePayment(payment);
+    return payment;
+  };
+  const result = chain.then(run, run);
+  chain = result.catch(() => undefined);
+  return result;
+}
+
+export async function deleteShipmentPayment(input: { id: string; revision: number }): Promise<ShipmentPayment> {
+  const email = await requireRole(ROLES);
+  const run = async () => {
+    const old = await currentPayment(input.id, input.revision);
+    const at = new Date().toISOString();
+    const payment: ShipmentPayment = { ...old, deletedAt: at, deletedBy: email || 'Staff', revision: (old.revision ?? 0) + 1,
+      edits: [...(old.edits || []), { at, by: email || 'Staff', changes: [`Deleted (was ${money(old.amountAED)} ${old.method})`] }] };
+    await writePayment(payment);
+    return payment;
+  };
+  const result = chain.then(run, run);
+  chain = result.catch(() => undefined);
+  return result;
+}
+
+const EXPECTED_EDIT = /^(Check the payment|Payment not found|Payment changed|Payment was already deleted|Customer changed|Selected items changed|An item was selected twice|Could not identify every item|Too many item details|Invalid payment)/;
+
+export async function tryUpdateShipmentPayment(input: ShipmentPaymentUpdateInput): Promise<
+  { ok: true; payment: ShipmentPayment } | { ok: false; message: string }
+> {
+  try { return { ok: true, payment: await updateShipmentPayment(input) }; }
+  catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (EXPECTED_EDIT.test(message)) return { ok: false, message };
+    console.error('Shipment payment edit failed', error);
+    return { ok: false, message: 'The change could not be confirmed. Refresh to check whether it saved before trying again.' };
+  }
+}
+
+export async function tryDeleteShipmentPayment(input: { id: string; revision: number }): Promise<
+  { ok: true; payment: ShipmentPayment } | { ok: false; message: string }
+> {
+  try { return { ok: true, payment: await deleteShipmentPayment(input) }; }
+  catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (EXPECTED_EDIT.test(message)) return { ok: false, message };
+    console.error('Shipment payment delete failed', error);
+    return { ok: false, message: 'The delete could not be confirmed. Refresh to check whether it saved before trying again.' };
+  }
+}
+
 export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<ShipmentPayment> {
   const email = await requireRole(ROLES);
   const run = async () => {
@@ -99,18 +238,7 @@ export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<S
     });
     if (new Set(selected.map(r => r.id)).size !== selected.length) throw new Error('An item was selected twice.');
     if (input.scope === 'shipment' && selected.length !== currentBatch.length) throw new Error('The shipment items changed. Refresh before paying the whole shipment.');
-    const missing = selected.filter(r => !r.rowKey);
-    if (missing.length) {
-      await ensureOptionalColumns(db.sheet, [{ rowKey: 'required' }]);
-      const updates = missing.map(r => {
-        const key = newRowKey();
-        const expect = { ...databaseRecordToRow({ minerName: r.minerName, itemDescription: r.itemDescription,
-          dateOfLive: r.dateOfLive, orderId: r.orderId }, db.headers, db.aliases), [DATABASE_HEADERS.rowKey]: '' };
-        r.rowKey = key;
-        return { rowNumber: r.id, patch: { [DATABASE_HEADERS.rowKey]: key }, expect };
-      });
-      if (await writeRowsByCells(db.sheet, updates) !== missing.length) throw new Error('Could not identify every item. Refresh and retry.');
-    }
+    await ensureRowKeys(db, selected);
     const payment: ShipmentPayment = {
       id: input.id, accountKey: input.accountKey, customerName: customer[0].minerName || 'Customer',
       batchKey: input.batchKey, scope: input.scope, amountAED: input.amountAED,
