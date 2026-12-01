@@ -4,6 +4,7 @@
  */
 
 import type { DatabaseRowType } from '@/types';
+import { dayKey } from '@/lib/fulfilment';
 
 // Statuses that all belong to the "waiting for the payment to be secured" phase,
 // grouped under one section so the admin sees them together.
@@ -33,4 +34,24 @@ export function adminBucket(r: DatabaseRowType, reviewHidden: boolean): AdminBuc
 /** The page an item is listed under ("Page A" and "page a " are one page). */
 export function adminPageName(r: DatabaseRowType): string {
   return String(r.page || '').trim().replace(/\s+/g, ' ') || 'Other';
+}
+
+export const UNKNOWN_DATE = 'Unknown Date';
+
+/** day → customer → items, newest day first. Same day typed two ways is one group. */
+export function groupByDay(items: DatabaseRowType[]): Map<string, Map<string, DatabaseRowType[]>> {
+  const byDate = new Map<string, Map<string, DatabaseRowType[]>>();
+  for (const r of items) {
+    const date = dayKey(r.dateOfLive) || (r.dateOfLive ? String(r.dateOfLive).trim() : UNKNOWN_DATE);
+    const miner = r.minerName?.trim() || 'Unknown Client';
+    if (!byDate.has(date)) byDate.set(date, new Map());
+    const byMiner = byDate.get(date)!;
+    if (!byMiner.has(miner)) byMiner.set(miner, []);
+    byMiner.get(miner)!.push(r);
+  }
+  const dated = (k: string) => /^\d{4}-\d{2}-\d{2}$/.test(k);
+  return new Map([...byDate.entries()].sort((a, b) => {
+    if (dated(a[0]) !== dated(b[0])) return dated(a[0]) ? -1 : 1;
+    return b[0].localeCompare(a[0]);
+  }));
 }
