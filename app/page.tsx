@@ -19,7 +19,7 @@ import { applyMasterlistMapping } from '@/lib/masterlistMapping';
 import { applyTabConfig, getTabLabel, isTabHidden, orderConfigurableKeys, CONFIGURABLE_TAB_KEYS, type ConfigurableTabKey } from '@/lib/tabConfig';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from 'sonner';
-import { LogOut, Minimize2, Maximize2, Crown, LayoutDashboard, Truck, Calculator, BarChart2, Radio, ShoppingBag, FileText, Scale, Settings as SettingsIcon } from 'lucide-react';
+import { Search, LogOut, Minimize2, Maximize2, Crown, LayoutDashboard, Truck, Calculator, BarChart2, Radio, ShoppingBag, FileText, Scale, Settings as SettingsIcon } from 'lucide-react';
 import { getMyContext } from '@/lib/tenancy';
 import type { MyContext } from '@/lib/tenancy-types';
 import GodModePanel from '@/components/godmode/GodModePanel';
@@ -47,6 +47,7 @@ import UploadMasterlistFAB from '@/components/UploadMasterlistFAB';
 import PreviewAsUser from '@/components/PreviewAsUser';
 import RateCalculatorWidget from '@/components/RateCalculatorWidget';
 import BottomNav from '@/components/BottomNav';
+import QuickFind from '@/components/QuickFind';
 import type { LucideIcon } from 'lucide-react';
 import { autoStageDates, fulfilmentStage } from '@/lib/fulfilment';
 import { shipmentIdentityFor } from '@/lib/calculations';
@@ -101,6 +102,24 @@ function AppContent() {
     admin: '', dispatch: '', accounts: '', bossing: '', liver: '', purchasing: '', invoicing: '', livesellers: '', settings: '', godmode: '',
   });
   const [dynamicRoles, setDynamicRoles] = useState<any[] | null>(null);
+  // "Find anything" (components/QuickFind): Ctrl/Cmd + K or "/" opens it anywhere.
+  const [quickFindOpen, setQuickFindOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickFindOpen(o => !o);
+        return;
+      }
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const typing = !!el && (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName));
+        if (!typing && !document.querySelector('[role="dialog"]')) { e.preventDefault(); setQuickFindOpen(true); }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [previewEmail, setPreviewEmail] = useState<string | null>(null);
   const [devContext, setDevContext] = useState<MyContext | null>(null);
   const [devReady, setDevReady] = useState(false);
@@ -406,6 +425,14 @@ function AppContent() {
   const initials = (user.firstName?.[0] || user.email[0]).toUpperCase();
   // Phones get the bottom tab bar instead of the top strip (2+ tabs only).
   const useBottomNav = visibleTabs.length > 1;
+  // Tabs whose search box "Find anything" can fill with a customer's name.
+  const quickFindSearchable: TabKey[] = ['admin', 'dispatch', 'accounts', 'invoicing', 'bossing', ...((lockedLiverName || picksLiver) ? ['liver' as TabKey] : [])];
+  const canQuickFind = visibleTabs.some(t => quickFindSearchable.includes(t.key));
+  const quickFindJump = (tab: TabKey, query?: string) => {
+    setActiveTab(tab);
+    if (query !== undefined) setSearchQueries(prev => ({ ...prev, [tab]: query }));
+    window.scrollTo({ top: 0 });
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -431,6 +458,18 @@ function AppContent() {
             </div>
           </div>
           <div className="flex items-center gap-1">
+            {canQuickFind && (
+              <button
+                onClick={() => setQuickFindOpen(true)}
+                className="kt-findbtn flex items-center gap-2 h-8 px-2 md:pl-3 md:pr-2 md:w-60 lg:w-72 rounded-lg border border-border bg-background/60 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                title="Find anything (Ctrl+K)"
+                aria-label="Find anything"
+              >
+                <Search className="h-4 w-4 md:h-3.5 md:w-3.5 shrink-0" />
+                <span className="hidden md:inline text-xs flex-1 text-left truncate">Find customer, phone, code…</span>
+                <kbd className="hidden md:inline text-[10px] border border-border rounded px-1 py-px bg-muted">Ctrl K</kbd>
+              </button>
+            )}
             {/* Livers never see the gold rate (owner decision 2; pending Ken's confirmation). */}
             <RateCalculatorWidget hideGold={liverOnly} />
             <button onClick={toggleCompact} className="p-1.5 transition-colors hover:bg-accent text-muted-foreground" title={isCompact ? 'Expand view' : 'Compact view'}>
@@ -534,6 +573,18 @@ function AppContent() {
       )}
       {shownTab === 'settings' && <DesignSettings />}
       {shownTab === 'godmode' && <GodModePanel />}
+
+      {canQuickFind && (
+        <QuickFind
+          open={quickFindOpen}
+          onOpenChange={setQuickFindOpen}
+          records={records}
+          tabs={visibleTabs}
+          searchableTabs={quickFindSearchable}
+          onJump={quickFindJump}
+          restricted={isLiverOnly(effectiveRoles) || liverOnly}
+        />
+      )}
 
       {useBottomNav && <BottomNav tabs={visibleTabs} active={shownTab} onSelect={setActiveTab} />}
     </div>
