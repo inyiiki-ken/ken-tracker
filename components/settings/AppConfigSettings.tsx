@@ -90,6 +90,8 @@ export default function AppConfigSettings() {
       .map((d) => ({ status: d.status.trim(), days: parseInt(d.days, 10) || 0 }))
       .filter((d) => d.status && d.days > 0);
     setAppConfig({
+      // Keep the settings edited elsewhere (e.g. the payment reminder message).
+      ...getLocalAppConfig(),
       columnAliases: aliases,
       hiddenFields: hidden,
       statusOptions: statuses,
