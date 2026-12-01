@@ -29,6 +29,7 @@ import StatusBadge from '@/components/StatusBadge';
 import { startOfWeek, startOfMonth, subMonths } from 'date-fns';
 import { metalOf } from '@/lib/metal';
 import CustomerHistoryModal from '@/components/CustomerHistoryModal';
+import SalesPulse from './SalesPulse';
 
 type DateRange = 'all' | 'week' | 'month' | '3months' | 'custom';
 type Metal = 'Gold' | 'Silver' | 'Other';
@@ -131,13 +132,13 @@ export default function BossingDashboard({ records, searchQuery, onSearchChange 
     });
   }, [records, range, customFrom, customTo]);
 
+  // Period + search, every liver (the liver ranking compares them all).
+  const searched = useMemo(() => applySearch(dateFiltered, searchQuery), [dateFiltered, searchQuery]);
+
   const filtered = useMemo(() => {
-    let base = applySearch(dateFiltered, searchQuery);
-    if (liverFilter !== 'all') {
-      base = base.filter(r => r.liverName?.trim().toUpperCase() === liverFilter);
-    }
-    return base;
-  }, [dateFiltered, searchQuery, liverFilter]);
+    if (liverFilter === 'all') return searched;
+    return searched.filter(r => r.liverName?.trim().toUpperCase() === liverFilter);
+  }, [searched, liverFilter]);
 
   const kpis = useMemo(() => {
     const activeRecords = filtered.filter(r => !DEAD_STATUSES.has(r.status || ''));
@@ -445,6 +446,15 @@ export default function BossingDashboard({ records, searchQuery, onSearchChange 
             sub="All active items"
           />
         </div>
+
+        <SalesPulse
+          records={filtered}
+          allLiverRecords={searched}
+          saleDate={getSaleDate}
+          selectedLiver={liverFilter}
+          onSelectLiver={setLiverFilter}
+          onOpenCustomer={(id, name) => setHistoryCustomer({ id, name })}
+        />
 
         {/* Detailed Breakdown header */}
         <div className="flex items-center justify-between mb-3">
