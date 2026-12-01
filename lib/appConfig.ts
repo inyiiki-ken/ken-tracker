@@ -46,6 +46,13 @@ export interface AppConfig {
    * before this moment, so going live never floods Reminders with old orders.
    */
   deadlinesStartedAt: string;
+  /**
+   * "Collect payments" WhatsApp reminder: the message ({name}, {items},
+   * {balance}… placeholders) and the payment details it includes. Empty = the
+   * built-in message and no payment details.
+   */
+  paymentReminderTemplate: string;
+  paymentDetails: string;
 }
 
 export interface StatusDeadline {
@@ -66,6 +73,8 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   statusDeadlines: [],
   pulloutStatuses: [],
   deadlinesStartedAt: "",
+  paymentReminderTemplate: "",
+  paymentDetails: "",
 };
 
 /** Field keys that can be hidden from the UI (shown as toggles in the editor). */
@@ -129,6 +138,8 @@ function normalize(p: Partial<AppConfig> | null | undefined): AppConfig {
     saleStatuses: cleanList(p?.saleStatuses),
     pulloutStatuses: cleanList(p?.pulloutStatuses),
     deadlinesStartedAt: typeof p?.deadlinesStartedAt === "string" ? p.deadlinesStartedAt : "",
+    paymentReminderTemplate: typeof p?.paymentReminderTemplate === "string" ? p.paymentReminderTemplate.slice(0, 4000) : "",
+    paymentDetails: typeof p?.paymentDetails === "string" ? p.paymentDetails.slice(0, 2000) : "",
     statusDeadlines: Array.isArray(p?.statusDeadlines)
       ? p!.statusDeadlines
           .map((d) => ({ status: String(d?.status ?? "").trim(), days: Number(d?.days) || 0 }))
