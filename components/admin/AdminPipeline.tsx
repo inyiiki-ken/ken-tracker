@@ -1,16 +1,16 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, Layout, Plus, Calendar, Clock, ShieldCheck, BarChart2, Merge, AlertTriangle, Package, Download, ListChecks, Users } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ChevronDown, Layout, Plus, Calendar, Clock, ShieldCheck, BarChart2, Merge, AlertTriangle, Package, Download, ListChecks, Users, Inbox, Rows3 } from 'lucide-react';
 import { TabProps, DatabaseRowType } from '@/types';
 import { applySearch, groupByMiner, groupByMinerName, formatDate } from '@/lib/formatters';
 import { isOverdue } from '@/lib/calculations';
-import { dayKey } from '@/lib/fulfilment';
 import { todayLocalISO } from '@/lib/businessConfig';
-import { adminBucket, adminPageName, type AdminBucket } from '@/lib/adminBuckets';
+import { adminBucket, adminPageName, groupByDay, UNKNOWN_DATE, type AdminBucket } from '@/lib/adminBuckets';
 import TabHeader from '@/components/TabHeader';
 import AdminClientCard from './AdminClientCard';
 import ReviewChasingCard from './ReviewChasingCard';
+import AdminInbox from './AdminInbox';
 import AddClientModal from '@/components/accounts/AddClientModal';
 import DailyRatesEditor from '@/components/admin/DailyRatesEditor';
 import MergeClientsModal from '@/components/admin/MergeClientsModal';
@@ -25,26 +25,6 @@ import { base64ToBlob, downloadBlob } from '@/lib/fileBase64';
 import { XLSX_MIME } from '@/components/settings/MasterlistTemplateSettings';
 
 const WFDP_LABEL = 'Waiting for DP / Pending Tamara & Tabby';
-
-const UNKNOWN_DATE = 'Unknown Date';
-
-/** day → customer → items, newest day first. Same day typed two ways is one group. */
-function groupByDay(items: DatabaseRowType[]): Map<string, Map<string, DatabaseRowType[]>> {
-  const byDate = new Map<string, Map<string, DatabaseRowType[]>>();
-  for (const r of items) {
-    const date = dayKey(r.dateOfLive) || (r.dateOfLive ? String(r.dateOfLive).trim() : UNKNOWN_DATE);
-    const miner = r.minerName?.trim() || 'Unknown Client';
-    if (!byDate.has(date)) byDate.set(date, new Map());
-    const byMiner = byDate.get(date)!;
-    if (!byMiner.has(miner)) byMiner.set(miner, []);
-    byMiner.get(miner)!.push(r);
-  }
-  const dated = (k: string) => /^\d{4}-\d{2}-\d{2}$/.test(k);
-  return new Map([...byDate.entries()].sort((a, b) => {
-    if (dated(a[0]) !== dated(b[0])) return dated(a[0]) ? -1 : 1;
-    return b[0].localeCompare(a[0]);
-  }));
-}
 
 /** Literal class names per section (Tailwind only keeps classes it can see). */
 const TONES = {
@@ -86,6 +66,11 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [showCustomers, setShowCustomers] = useState(false);
   const [needsActionOnly, setNeedsActionOnly] = useState(false);
+  // "Inbox" (one list + the chosen customer) or the page-by-page view.
+  const [view, setView] = useState<'inbox' | 'pages'>(() => {
+    try { return localStorage.getItem('kt_admin_view') === 'pages' ? 'pages' : 'inbox'; } catch { return 'inbox'; }
+  });
+  useEffect(() => { try { localStorage.setItem('kt_admin_view', view); } catch { /* private mode */ } }, [view]);
   const [showItemHold, setShowItemHold] = useState(false);
 
   const reviewHidden = isFieldHidden('reviewChasing');
@@ -324,7 +309,7 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
         <DailyRatesEditor date={todayLocalISO()} />
 
         {/* Pipeline Summary Strip */}
-        {(pipelineSummary.total > 0 || pipelineSummary.itemHold > 0) && (
+        {view === 'pages' && (pipelineSummary.total > 0 || pipelineSummary.itemHold > 0) && (
           <div className="flex items-center gap-1.5 flex-wrap mb-3 p-3 rounded-xl bg-secondary/30 border border-border">
             <BarChart2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wide mr-1">Pipeline:</span>
@@ -358,6 +343,22 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
 
         {/* Quick Filter Bar */}
         <div className="flex items-center gap-2 mb-4 flex-wrap">
+          <div className="flex rounded-full border border-border bg-secondary/30 p-0.5" role="tablist" aria-label="Admin view">
+            {([['inbox', 'Inbox', Inbox], ['pages', 'By page', Rows3]] as const).map(([v, label, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => setView(v)}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-colors ${
+                  view === v ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" /> {label}
+              </button>
+            ))}
+          </div>
           {pipelineSummary.needsAction > 0 && (
             <button
               type="button"
@@ -399,7 +400,18 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
             Filtered to {pipelineSummary.needsAction} overdue record{pipelineSummary.needsAction !== 1 ? 's' : ''}: items past their 24h follow-up window.
           </div>
         )}
-        {pageGroups.length > 0
+        {view === 'inbox' ? (
+          <AdminInbox
+            records={records}
+            searchQuery={searchQuery}
+            needsActionOnly={needsActionOnly}
+            reviewHidden={reviewHidden}
+            onUpdate={onUpdate}
+            onBulkUpdate={onBulkUpdate}
+            userEmail={userEmail}
+            onRefresh={onRefresh}
+          />
+        ) : pageGroups.length > 0
           ? pageGroups.map(g => renderPageSection(g.name, g.items))
           : (
             <div className="text-center py-24 border-2 border-dashed border-border rounded-2xl">

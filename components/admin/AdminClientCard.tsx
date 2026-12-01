@@ -35,6 +35,8 @@ interface Props {
   userEmail?: string;
   /** Reloads the sheet (quiet = no loading screen), e.g. after an item is split. */
   onRefresh?: (quiet?: boolean) => void;
+  /** Open on first show (the Admin inbox shows one customer at a time). */
+  defaultExpanded?: boolean;
 }
 
 /** The live day an item belongs to; the same day typed two ways is one day. */
@@ -47,7 +49,7 @@ function isPinasRecord(r: DatabaseRowType) {
   return r.locationOfMiner === 'Pinas' || r.currency === 'PHP';
 }
 
-function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdate, userEmail, onRefresh }: Props) {
+function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdate, userEmail, onRefresh, defaultExpanded }: Props) {
   // An item whose name was a remembered misspelling, fixed on upload.
   const nameFixedFrom = useMemo(() => {
     for (const r of records) {
@@ -57,7 +59,7 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
     }
     return null;
   }, [records]);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!defaultExpanded);
   const [showInvoice, setShowInvoice] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [collapsedDates, setCollapsedDates] = useState<Record<string, boolean>>({});
