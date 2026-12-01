@@ -11,7 +11,6 @@ import { adminBucket, adminPageName, type AdminBucket } from '@/lib/adminBuckets
 import TabHeader from '@/components/TabHeader';
 import AdminClientCard from './AdminClientCard';
 import ReviewChasingCard from './ReviewChasingCard';
-import CollectPayments from './CollectPayments';
 import AddClientModal from '@/components/accounts/AddClientModal';
 import DailyRatesEditor from '@/components/admin/DailyRatesEditor';
 import MergeClientsModal from '@/components/admin/MergeClientsModal';
@@ -322,7 +321,6 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
     <div className="min-h-screen bg-background pb-24">
       <TabHeader title="Admin Pipeline" subtitle="Active Tasks & Pipeline" searchQuery={searchQuery} onSearchChange={onSearchChange} />
       <div className="px-3 sm:px-4 pt-4">
-        <CollectPayments records={records} reviewHidden={reviewHidden} onUpdate={onUpdate} onBulkUpdate={onBulkUpdate} userEmail={userEmail} />
         <DailyRatesEditor date={todayLocalISO()} />
 
         {/* Pipeline Summary Strip */}
