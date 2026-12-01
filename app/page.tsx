@@ -46,6 +46,8 @@ import DesignSettings from '@/components/settings/DesignSettings';
 import UploadMasterlistFAB from '@/components/UploadMasterlistFAB';
 import PreviewAsUser from '@/components/PreviewAsUser';
 import RateCalculatorWidget from '@/components/RateCalculatorWidget';
+import BottomNav from '@/components/BottomNav';
+import type { LucideIcon } from 'lucide-react';
 import { autoStageDates, fulfilmentStage } from '@/lib/fulfilment';
 import { shipmentIdentityFor } from '@/lib/calculations';
 import { liverKey } from '@/lib/pulloutRequests';
@@ -356,16 +358,16 @@ function AppContent() {
   // Labels come from the per-tenant tab config (getTabLabel falls back to the
   // default). tabConfigVersion forces this to recompute after the config loads.
   void tabConfigVersion;
-  const allTabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
-    { key: 'admin', label: getTabLabel('admin'), icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
-    { key: 'dispatch', label: getTabLabel('dispatch'), icon: <Truck className="h-3.5 w-3.5" /> },
-    { key: 'accounts', label: getTabLabel('accounts'), icon: <Calculator className="h-3.5 w-3.5" /> },
-    { key: 'bossing', label: getTabLabel('bossing'), icon: <BarChart2 className="h-3.5 w-3.5" /> },
-    { key: 'liver', label: getTabLabel('liver'), icon: <Radio className="h-3.5 w-3.5" /> },
-    { key: 'purchasing', label: getTabLabel('purchasing'), icon: <ShoppingBag className="h-3.5 w-3.5" /> },
-    { key: 'invoicing', label: getTabLabel('invoicing'), icon: <FileText className="h-3.5 w-3.5" /> },
-    { key: 'livesellers', label: getTabLabel('livesellers'), icon: <Scale className="h-3.5 w-3.5" /> },
-    { key: 'settings', label: 'Settings', icon: <SettingsIcon className="h-3.5 w-3.5" /> },
+  const allTabs: { key: TabKey; label: string; Icon: LucideIcon }[] = [
+    { key: 'admin', label: getTabLabel('admin'), Icon: LayoutDashboard },
+    { key: 'dispatch', label: getTabLabel('dispatch'), Icon: Truck },
+    { key: 'accounts', label: getTabLabel('accounts'), Icon: Calculator },
+    { key: 'bossing', label: getTabLabel('bossing'), Icon: BarChart2 },
+    { key: 'liver', label: getTabLabel('liver'), Icon: Radio },
+    { key: 'purchasing', label: getTabLabel('purchasing'), Icon: ShoppingBag },
+    { key: 'invoicing', label: getTabLabel('invoicing'), Icon: FileText },
+    { key: 'livesellers', label: getTabLabel('livesellers'), Icon: Scale },
+    { key: 'settings', label: 'Settings', Icon: SettingsIcon },
   ];
 
   const isDeveloper = devContext?.isDeveloper ?? false;
@@ -378,7 +380,7 @@ function AppContent() {
     .filter(t => visibleTabKeys.has(t.key) && (t.key === 'settings' || devSeesAll || !isTabHidden(t.key)))
     .map(t => (devSeesAll && t.key !== 'settings' && isTabHidden(t.key) ? { ...t, label: `${t.label} (hidden)` } : t));
   if (isDeveloper && !previewing) {
-    visibleTabs.push({ key: 'godmode', label: 'God Mode', icon: <Crown className="h-3.5 w-3.5" /> });
+    visibleTabs.push({ key: 'godmode', label: 'God Mode', Icon: Crown });
   }
   // Apply the customer's custom tab order to the business tabs; system tabs
   // (settings, god mode) stay at the end.
@@ -402,6 +404,8 @@ function AppContent() {
 
   const activeWorkspace = devContext?.activeTenant?.displayName ?? null;
   const initials = (user.firstName?.[0] || user.email[0]).toUpperCase();
+  // Phones get the bottom tab bar instead of the top strip (2+ tabs only).
+  const useBottomNav = visibleTabs.length > 1;
 
   return (
     <div className="min-h-screen bg-background">
@@ -447,7 +451,7 @@ function AppContent() {
         </div>
 
         {/* Tab bar */}
-        <div className="kt-tabs flex px-2 pb-0 gap-0.5 overflow-x-auto no-scrollbar">
+        <div className={`kt-tabs ${useBottomNav ? 'hidden md:flex' : 'flex'} px-2 pb-0 gap-0.5 overflow-x-auto no-scrollbar`}>
           {visibleTabs.map(tab => (
             <button
               key={tab.key}
@@ -460,7 +464,7 @@ function AppContent() {
               }`}
               style={{ letterSpacing: '0.2em' }}
             >
-              {tab.icon}
+              <tab.Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
 
             </button>
@@ -530,6 +534,8 @@ function AppContent() {
       )}
       {shownTab === 'settings' && <DesignSettings />}
       {shownTab === 'godmode' && <GodModePanel />}
+
+      {useBottomNav && <BottomNav tabs={visibleTabs} active={shownTab} onSelect={setActiveTab} />}
     </div>
   );
 }
