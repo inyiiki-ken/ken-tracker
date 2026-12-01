@@ -380,7 +380,7 @@ export default function DesignSettings() {
       {/* Diagnostics */}
       <ConnectionCheck />
 
-      <div className="sticky bottom-4 flex justify-end">
+      <div style={{ bottom: "calc(1rem + var(--kt-nav-h, 0px))" }} className="sticky flex justify-end">
         <Button onClick={handleSaveText} disabled={saving} className="font-cinzel uppercase tracking-widest">
           {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
           Save all settings

@@ -553,3 +553,16 @@ html[data-ui="modern"] *::-webkit-scrollbar-thumb { border-radius: 999px; border
 @media print {
   html[data-ui="modern"] .bg-card { box-shadow: none; }
 }
+
+/* ── Phone bottom tab bar (components/BottomNav.tsx) ──
+   --kt-nav-h is the room it takes; fixed/sticky bottom bars add it so they sit
+   above the tab bar instead of under it. Zero from tablet width up. */
+:root { --kt-nav-h: 0px; }
+@media (max-width: 767px) {
+  html.kt-has-bottomnav { --kt-nav-h: calc(60px + env(safe-area-inset-bottom)); }
+  html.kt-has-bottomnav body { padding-bottom: var(--kt-nav-h); }
+}
+@media print {
+  .kt-bottomnav { display: none !important; }
+  html.kt-has-bottomnav body { padding-bottom: 0; }
+}

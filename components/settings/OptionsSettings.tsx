@@ -203,7 +203,7 @@ export default function OptionsSettings() {
         ))}
       </div>
 
-      <div className="sticky bottom-2 flex justify-end">
+      <div style={{ bottom: "calc(0.5rem + var(--kt-nav-h, 0px))" }} className="sticky flex justify-end">
         <Button size="sm" onClick={save} disabled={saving} className="font-cinzel uppercase tracking-widest">
           {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
           {dirty ? "Save options (unsaved changes)" : "Save options"}
