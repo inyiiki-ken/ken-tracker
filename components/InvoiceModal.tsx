@@ -15,7 +15,7 @@ import { parseDateRobust } from '@/lib/calculations';
 import { toast } from 'sonner';
 import { ORDER_BOXES, OrderBox, isStillWithAdmin, orderBox, shipmentDay } from '@/lib/fulfilment';
 import { formatDate } from '@/lib/formatters';
-import { pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
+import { buildAccount, groupAccounts, pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
 
 interface Props {
   records: DatabaseRowType[];
@@ -25,6 +25,10 @@ interface Props {
   /** The customer's earlier invoices: their shipping isn't charged again and their store credit is applied. */
   priorRecords?: DatabaseRowType[];
   accountBatches?: AccountBatch[];
+  /** Every record loaded in the app. When given, a tab whose items are exactly
+   * one Accounts batch shows the Accounts statement (payments on cancelled
+   * items, store credit), so every screen prints the same totals. */
+  accountRecords?: DatabaseRowType[];
 }
 
 const CURRENCIES = ['PHP', 'AED', 'USD'];
@@ -49,7 +53,7 @@ function shipmentDays(list: DatabaseRowType[]): string[] {
   return [...new Set(list.map(shipmentDay))].sort((a, b) => b.localeCompare(a));
 }
 
-export default function InvoiceModal({ records, onClose, initialBox, priorRecords, accountBatches }: Props) {
+export default function InvoiceModal({ records, onClose, initialBox, priorRecords, accountBatches, accountRecords }: Props) {
   const printRef = useRef<HTMLDivElement>(null);
   const [isCopying, setIsCopying] = useState(false);
   const [ccIncludeShipping, setCcIncludeShipping] = useState(getCcIncludeShipping());
@@ -91,12 +95,32 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
 
   const [batchKey, setBatchKey] = useState(() =>
     (accountBatches?.find(batch => batch.pending) ?? accountBatches?.at(-1))?.key);
-  const accountBatch = accountBatches?.find(batch => batch.key === batchKey) ?? accountBatches?.at(-1);
-  const visibleRecords = useMemo(() => {
-    if (accountBatch) return sortByDate(accountBatch.records);
+  const chosenBatch = accountBatches?.find(batch => batch.key === batchKey) ?? accountBatches?.at(-1);
+  const tabVisible = useMemo(() => {
     if (!byShipDate || !shipDay || shipDay === 'all') return tabRecords;
     return tabRecords.filter(r => shipmentDay(r) === shipDay);
-  }, [accountBatch, byShipDate, tabRecords, shipDay]);
+  }, [byShipDate, tabRecords, shipDay]);
+
+  // The customer's Accounts ledger, so box tabs print the same totals as Accounts.
+  const derivedAccount = useMemo(() => {
+    if (accountBatches || !accountRecords?.length || !records.length) return undefined;
+    const ids = new Set(records.map(r => r.id));
+    for (const [key, rows] of groupAccounts(accountRecords)) {
+      if (rows.some(r => ids.has(r.id))) return buildAccount(key, rows);
+    }
+    return undefined;
+  }, [accountBatches, accountRecords, records]);
+  const matchedBatch = useMemo(() => {
+    if (!derivedAccount || !tabVisible.length) return undefined;
+    const ids = new Set(tabVisible.map(r => r.id));
+    return derivedAccount.batches.find(b => b.records.length === ids.size && b.records.every(r => ids.has(r.id)));
+  }, [derivedAccount, tabVisible]);
+
+  const baseCurrency = (tabVisible[0] || records[0]) ? getEffectiveCurrency(tabVisible[0] || records[0]) : 'AED';
+  const [selectedCurrency, setCurrency] = useState(() => baseCurrency);
+  // Accounts works in AED: a matched batch is used while the statement is in AED.
+  const accountBatch = chosenBatch ?? (selectedCurrency === 'AED' ? matchedBatch : undefined);
+  const visibleRecords = useMemo(() => (chosenBatch ? sortByDate(chosenBatch.records) : tabVisible), [chosenBatch, tabVisible]);
 
   // When the caller passes the customer's earlier invoices, this modal's other
   // tabs (and earlier shipment days) are earlier invoices too: otherwise every
@@ -111,9 +135,8 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
   }, [priorRecords, tab, byTab, byShipDate, shipDay, tabRecords]);
 
   const baseRecord = visibleRecords[0] || records[0];
-  // Default = the item's own currency; a blank currency means AED (local),
-  // matching how the rest of the app prices it. Change it in the dropdown if needed.
-  const [selectedCurrency, setCurrency] = useState(() => (baseRecord ? getEffectiveCurrency(baseRecord) : 'AED'));
+  // Default = the item's own currency (set above); a blank currency means AED
+  // (local), matching how the rest of the app prices it.
   const currency = accountBatch ? 'AED' : selectedCurrency;
 
   // Show "Include Shipping in CC" toggle only when there are CC items AND shipping applies
@@ -223,7 +246,7 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted-foreground font-medium">Currency:</span>
-                  <Select value={currency} onValueChange={setCurrency} disabled={!!accountBatch}>
+                  <Select value={currency} onValueChange={setCurrency} disabled={!!chosenBatch}>
                     <SelectTrigger className="h-8 w-24 text-xs">
                       <SelectValue />
                     </SelectTrigger>
@@ -286,8 +309,8 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
             )}
 
             {/* Tab switcher */}
-            {accountBatch && accountBatches ? (
-              <Select value={accountBatch.key} onValueChange={setBatchKey}>
+            {chosenBatch && accountBatches ? (
+              <Select value={chosenBatch.key} onValueChange={setBatchKey}>
                 <SelectTrigger className="h-8 w-fit text-xs" aria-label="Invoice shipment">
                   <SelectValue />
                 </SelectTrigger>
@@ -322,7 +345,7 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
             </div>}
 
             {/* Shipment date — one invoice per day shipped */}
-            {!accountBatch && byShipDate && dayOptions.length > 0 && (
+            {!chosenBatch && byShipDate && dayOptions.length > 0 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="text-xs text-muted-foreground font-medium">Shipment date:</span>
                 {[...dayOptions, ...(dayOptions.length > 1 ? ['all'] : [])].map(d => {

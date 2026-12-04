@@ -235,7 +235,7 @@ interface InvoiceRowProps {
   onUpdate: TabProps['onUpdate'];
 }
 
-function InvoiceRow({ invoiceNum, records, balance, priorRecords, onUpdate }: InvoiceRowProps) {
+function InvoiceRow({ invoiceNum, records, balance, priorRecords, onUpdate, accountRecords }: InvoiceRowProps & { accountRecords?: DatabaseRowType[] }) {
   const [showModal, setShowModal] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showZoho, setShowZoho] = useState(false);
@@ -326,7 +326,7 @@ function InvoiceRow({ invoiceNum, records, balance, priorRecords, onUpdate }: In
         )}
       </div>
 
-      {showModal && <InvoiceModal records={records} priorRecords={priorRecords} onClose={() => setShowModal(false)} />}
+      {showModal && <InvoiceModal records={records} priorRecords={priorRecords} accountRecords={accountRecords} onClose={() => setShowModal(false)} />}
       {showEdit && (
         <EditDownpaymentDialog records={records} invoiceNum={invoiceNum} onUpdate={onUpdate} onClose={() => setShowEdit(false)} />
       )}
@@ -348,7 +348,7 @@ interface CustomerCardProps {
   onUpdate: TabProps['onUpdate'];
 }
 
-function CustomerCard({ minerName, invoiceGroups, onUpdate }: CustomerCardProps) {
+function CustomerCard({ minerName, invoiceGroups, onUpdate, accountRecords }: CustomerCardProps & { accountRecords?: DatabaseRowType[] }) {
   const [expanded, setExpanded] = useState(false);
   const [showAllModal, setShowAllModal] = useState(false);
   const totalInvoices = invoiceGroups.size;
@@ -409,12 +409,12 @@ function CustomerCard({ minerName, invoiceGroups, onUpdate }: CustomerCardProps)
       {expanded && (
         <div className="px-3 pb-3 space-y-1.5 border-t border-border pt-2 animate-in fade-in slide-in-from-top-1 duration-200">
           {invoices.map(inv => (
-            <InvoiceRow key={inv.invoiceNum} invoiceNum={inv.invoiceNum} records={inv.recs} balance={inv.balance} priorRecords={inv.prior} onUpdate={onUpdate} />
+            <InvoiceRow key={inv.invoiceNum} invoiceNum={inv.invoiceNum} records={inv.recs} balance={inv.balance} priorRecords={inv.prior} onUpdate={onUpdate} accountRecords={accountRecords} />
           ))}
         </div>
       )}
 
-      {showAllModal && <InvoiceModal records={allRecords} onClose={() => setShowAllModal(false)} />}
+      {showAllModal && <InvoiceModal records={allRecords} accountRecords={accountRecords} onClose={() => setShowAllModal(false)} />}
     </div>
   );
 }
@@ -459,7 +459,7 @@ export default function InvoicingTab({ records, onUpdate, onRefresh }: TabProps)
           </div>
         ) : (
           [...customerMap.entries()].map(([name, invoiceGroups]) => (
-            <CustomerCard key={name} minerName={name} invoiceGroups={invoiceGroups} onUpdate={onUpdate} />
+            <CustomerCard key={name} minerName={name} invoiceGroups={invoiceGroups} onUpdate={onUpdate} accountRecords={records} />
           ))
         )}
       </div>
