@@ -68,9 +68,28 @@ check('reseller billed identity reunites original buyer IDs', () => {
 check('ordinary namesakes with different IDs stay separate', () => {
   assert.equal(buildAccounts([row(1), row(2, { customerId: 'C2' })]).length, 2);
 });
-check('cancelled money is flagged, never assumed to be unrefunded credit', () => {
+check('money paid on cancelled items becomes credit for remaining items', () => {
   const a = one([row(1), row(2, { status: 'Cancelled', downpayment: '200' })]);
-  assert.equal(a.paid, 0); assert.equal(a.due, 100); assert.equal(a.excludedPayments.length, 1);
+  assert.equal(a.excludedPayments.length, 1); assert.equal(a.cancelledCredit, 200);
+  assert.equal(a.batches[0].cancelledCreditUsed, 100); assert.equal(a.due, 0); assert.equal(a.credit, 100); assert.equal(a.paid, 200);
+});
+check('cancelled credit pays the oldest unpaid batch first, then unshipped items', () => {
+  const a = one([
+    row(1, { downpayment: '100' }),
+    row(2, { shipmentId: 's2', dispatchDate: '2026-11-01' }),
+    row(3, { status: 'Reseller', shipmentId: '', dispatchDate: '' }),
+    row(4, { status: 'Returned Item', downpayment: '150' }),
+  ]);
+  assert.deepEqual(a.batches.map(b => b.cancelledCreditUsed), [0, 100, 50]);
+  assert.deepEqual(a.batches.map(b => b.due), [0, 0, 50]);
+});
+check('a payment marked refunded is not credit', () => {
+  const a = one([row(1), row(2, { status: 'Cancelled', downpayment: '200', storeCreditOverride: 'REFUNDED' })]);
+  assert.equal(a.cancelledCredit, 0); assert.equal(a.due, 100); assert.equal(a.paid, 0); assert.equal(a.excludedPayments.length, 1);
+});
+check('un-cancelling an item moves its payment back onto the item', () => {
+  const a = one([row(1), row(2, { status: 'Delivered', downpayment: '200' })]);
+  assert.equal(a.cancelledCredit, 0); assert.equal(a.paid, 200); assert.equal(a.due, 0);
 });
 check('legacy shipment groups by dispatch day, not sale date', () => {
   const a = one([row(1, { shipmentId: '' }), row(2, { shipmentId: '', dateOfLive: '2026-11-01', dispatchDate: '2026-10-01T13:00:00Z' })]);

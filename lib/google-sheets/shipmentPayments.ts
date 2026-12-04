@@ -9,7 +9,7 @@ import { DATABASE_HEADERS } from './sheet-config';
 import { invalidateActiveRows } from './tenant-context';
 import { createHash } from 'crypto';
 import { readShipmentPayments, PAYMENT_HEADERS, PAYMENT_TAB } from './shipmentPaymentStore';
-import { groupAccounts, accountBatchIdentity, creditOverridePrefix } from '@/lib/accountsLedger';
+import { groupAccounts, accountBatchIdentity, creditOverridePrefix, REFUNDED_MARK } from '@/lib/accountsLedger';
 import { fulfilmentStage } from '@/lib/fulfilment';
 import { allocatePayment, paymentFingerprint, type ShipmentPayment, type ShipmentPaymentInput } from '@/lib/shipmentPayments';
 
@@ -142,4 +142,31 @@ export async function tryAddShipmentPayment(input: ShipmentPaymentInput): Promis
     console.error('Shipment payment save failed', error);
     return { ok: false, message: 'The payment could not be confirmed. Retry this same payment. If it persists, contact the administrator; do not create another payment for the same money.' };
   }
+}
+
+/** Mark (or unmark) the payment on a cancelled / returned item as refunded to
+ * the customer, so Accounts stops turning it into store credit. */
+export async function setCancelledPaymentRefunded(input: { rowKey: string; refunded: boolean }): Promise<void> {
+  const email = await requireRole(ROLES);
+  const db = await readDatabase();
+  const row = db.records.find(r => r.rowKey && r.rowKey === input.rowKey);
+  if (!row || fulfilmentStage(row.status) !== 'excluded') throw new Error('Item changed. Refresh and try again.');
+  const current = (row.storeCreditOverride || '').trim().toUpperCase() === REFUNDED_MARK;
+  if (current === input.refunded) return;
+  const value = input.refunded ? REFUNDED_MARK : '';
+  await ensureOptionalColumns(db.sheet, [{ storeCreditOverride: value }]);
+  const expect = {
+    ...databaseRecordToRow({
+      minerName: row.minerName, itemDescription: row.itemDescription, orderId: row.orderId,
+      dateOfLive: row.dateOfLive, status: row.status,
+    }, db.headers, db.aliases),
+    [DATABASE_HEADERS.storeCreditOverride]: row.storeCreditOverride ?? '',
+  };
+  const entry = `${new Date().toISOString()} | ${email || 'Staff'} | Cancelled item payment: ${input.refunded ? 'refunded to customer' : 'kept as store credit'}`;
+  const written = await writeRowsByCells(db.sheet, [{
+    rowNumber: row.id, rowKey: row.rowKey, patch: { [DATABASE_HEADERS.storeCreditOverride]: value }, expect,
+    audit: { header: auditHeader(db.headers, db.aliases), lines: [entry] },
+  }]);
+  if (!written) throw new Error('Item changed. Refresh and try again.');
+  invalidateActiveRows();
 }
