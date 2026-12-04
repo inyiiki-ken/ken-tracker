@@ -83,6 +83,29 @@ check('cancelled credit pays the oldest unpaid batch first, then unshipped items
   assert.deepEqual(a.batches.map(b => b.cancelledCreditUsed), [0, 100, 50]);
   assert.deepEqual(a.batches.map(b => b.due), [0, 0, 50]);
 });
+check('Mai Mai: hand-set credit from a cancelled item is not counted twice', () => {
+  const rows = [
+    row(1, { clientRate: 17454, downpayment: '17454' }),
+    row(2, { status: 'Reseller', shipmentId: '', dispatchDate: '', clientRate: 31846, downpayment: '9957.57' }),
+    row(3, { status: 'Cancelled', downpayment: '76' }),
+    row(4, { status: 'Cancelled', downpayment: '343.37' }),
+    row(5, { status: 'Cancelled', downpayment: '343.36' }),
+    row(6, { status: 'Cancelled', downpayment: '343.35' }),
+    row(7, { status: 'Cancelled', downpayment: '343.35' }),
+  ];
+  const key = one(rows).key;
+  rows[0].storeCreditOverride = creditOverridePrefix(key, 's1') + '76';
+  const a = one(rows);
+  assert.equal(a.batches[0].creditAdded, 76);
+  assert.equal(a.batches[1].paid + a.batches[1].cancelledCreditUsed, 11331);
+  assert.equal(a.batches[1].creditUsed, 76);
+  assert.equal(a.due, 20439);
+  rows[0].storeCreditOverride = '';
+  const b = one(rows);
+  assert.equal(b.batches[1].paid + b.batches[1].cancelledCreditUsed, 11407);
+  assert.equal(b.batches[1].creditUsed, 0);
+  assert.equal(b.due, 20439);
+});
 check('a payment marked refunded is not credit', () => {
   const a = one([row(1), row(2, { status: 'Cancelled', downpayment: '200', storeCreditOverride: 'REFUNDED' })]);
   assert.equal(a.cancelledCredit, 0); assert.equal(a.due, 100); assert.equal(a.paid, 0); assert.equal(a.excludedPayments.length, 1);

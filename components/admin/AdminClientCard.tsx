@@ -552,6 +552,7 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
         <InvoiceModal
           records={cardAll}
           priorRecords={invoicePrior}
+          accountRecords={allRecords}
           onClose={() => setShowInvoice(false)}
         />
       )}

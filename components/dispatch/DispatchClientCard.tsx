@@ -704,6 +704,7 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
       {showInvoice && (
         <InvoiceModal
           records={customerRecords}
+          accountRecords={allRecords}
           initialBox={first ? orderBox(first) : undefined}
           onClose={() => setShowInvoice(false)}
         />
