@@ -40,6 +40,8 @@ export interface AccountBatch {
   shipping: number;
   paid: number;
   creditUsed: number;
+  /** Money paid on cancelled / returned items that this batch uses. */
+  cancelledCreditUsed: number;
   creditAdded: number;
   calculatedCredit?: number;
   creditOverride?: number;
@@ -51,6 +53,8 @@ export interface CustomerAccount {
   name: string;
   records: DatabaseRowType[];
   excludedPayments: DatabaseRowType[];
+  /** Paid on cancelled / returned items and not refunded: becomes credit. */
+  cancelledCredit: number;
   batches: AccountBatch[];
   paid: number;
   charges: number;
@@ -58,6 +62,11 @@ export interface CustomerAccount {
   credit: number;
   verification: boolean;
 }
+
+/** Marker saved in a cancelled row's Store Credit Override cell when its
+ * payment was given back to the customer, so it no longer becomes credit. */
+export const REFUNDED_MARK = 'REFUNDED';
+export const isPaymentRefunded = (r: DatabaseRowType) => (r.storeCreditOverride || '').trim().toUpperCase() === REFUNDED_MARK;
 
 export function creditOverridePrefix(accountKey: string, batchKey: string): string {
   return JSON.stringify([accountKey, batchKey]) + '|';
@@ -87,7 +96,7 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
     const identity = accountBatchIdentity(r);
     let group = groups.get(identity.key);
     if (!group) {
-      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, creditAdded: 0, due: 0 };
+      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0 };
       groups.set(identity.key, group);
     }
     group.records.push(r);
@@ -105,6 +114,13 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
   // Unshipped items form one provisional next shipment, with its estimated fee.
   let totalCharges = 0;
   let credit = 0;
+  // Money paid on cancelled / returned items stays with the customer as credit
+  // (store credit only, no cash refund) unless staff marked it refunded. It
+  // pays the oldest unpaid batch first, then later ones, then stays as credit.
+  const excludedPayments = source.filter(r => fulfilmentStage(r.status) === 'excluded' && calcTotalPaid(r) !== 0);
+  const cancelledCredit = cents(excludedPayments.filter(r => !isPaymentRefunded(r))
+    .reduce((total, r) => total + Math.max(0, calcTotalPaid(r)), 0));
+  let cancelledPool = cancelledCredit;
   // The ready parcel carries the estimated fee; items not ready yet add none
   // while it exists (they get their fee when they move to a "For …" status).
   const hasReady = batches.some(b => b.key === 'pending');
@@ -117,8 +133,10 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
     totalCharges = cents(totalCharges + batch.charges);
     batch.paid = cents(batch.records.reduce((total, r) => total + calcTotalPaid(r), 0));
     const remaining = cents(batch.charges - batch.paid);
-    batch.creditUsed = Math.min(credit, Math.max(0, remaining));
-    batch.due = cents(Math.max(0, remaining - batch.creditUsed));
+    batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, remaining)));
+    cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
+    batch.creditUsed = cents(Math.min(credit, Math.max(0, remaining - batch.cancelledCreditUsed)));
+    batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
     batch.calculatedCredit = cents(Math.max(0, -remaining));
     const prefix = creditOverridePrefix(key, batch.key);
     const saved = batch.records.find(r => r.storeCreditOverride?.startsWith(prefix))?.storeCreditOverride;
@@ -129,9 +147,9 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
   }
   return {
     key, name: source.find(r => r.minerName?.trim())?.minerName?.trim() || 'Unknown customer', records, batches,
-    excludedPayments: source.filter(r => fulfilmentStage(r.status) === 'excluded' && calcTotalPaid(r) !== 0),
-    paid: cents(batches.reduce((s, b) => s + b.paid, 0)), charges: totalCharges,
-    due: cents(batches.reduce((s, b) => s + b.due, 0)), credit,
+    excludedPayments, cancelledCredit,
+    paid: cents(batches.reduce((s, b) => s + b.paid, 0) + cancelledCredit), charges: totalCharges,
+    due: cents(batches.reduce((s, b) => s + b.due, 0)), credit: cents(credit + cancelledPool),
     verification: records.some(r => /payment for verification/i.test(r.status || '')),
   };
 }

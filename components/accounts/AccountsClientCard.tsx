@@ -121,6 +121,7 @@ function AccountsClientCard({ minerName, records, batch, title, onUpdate }: Prop
             <span>Charges: AED {batch.charges.toFixed(2)}</span>
             <span>{batch.pending ? 'Estimated shipping included' : 'Shipping included'}: AED {batch.shipping.toFixed(2)}</span>
             <span>Payments: AED {batch.paid.toFixed(2)}</span>
+            {batch.cancelledCreditUsed > 0 && <span className="text-success">Paid on cancelled items: AED {batch.cancelledCreditUsed.toFixed(2)}</span>}
             {batch.creditUsed > 0 && <span className="text-success">Credit applied: AED {batch.creditUsed.toFixed(2)}</span>}
             {batch.creditAdded > 0 && <span className="text-success">Credit carried forward: AED {batch.creditAdded.toFixed(2)}</span>}
             <span className={batch.due > 0 ? 'text-destructive font-semibold' : 'text-success'}>{batch.due > 0 ? 'Remaining: AED ' + batch.due.toFixed(2) : 'Paid / covered'}</span>

@@ -350,7 +350,8 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
     ...(ccFee > 0 ? [{ label: 'CC SURCHARGE', value: fmtAmt(ccFee) }] : []),
     ...(netAdjustments !== 0 ? [{ label: netAdjustments < 0 ? 'NET DISCOUNTS' : 'NET ADDITIONAL CHARGES', value: `${netAdjustments < 0 ? '- ' : ''}${fmtAmt(Math.abs(netAdjustments))}` }] : []),
     { label: 'TOTAL INVOICE AMOUNT', value: fmtAmt(accountBatch.charges) },
-    ...(accountBatch.paid > 0 ? [{ label: 'TOTAL PAID', value: `- ${fmtAmt(accountBatch.paid)}`, red: true }] : []),
+    ...(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0) > 0 ? [{ label: 'TOTAL PAID', value: `- ${fmtAmt(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0))}`, red: true }] : []),
+    ...((accountBatch.cancelledCreditUsed ?? 0) > 0 ? [{ label: 'INCL. PAID ON CANCELLED ITEMS', value: fmtAmt(accountBatch.cancelledCreditUsed), green: true }] : []),
     ...(accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
     ...(accountBatch.creditOverride !== undefined && accountBatch.creditOverride !== accountBatch.calculatedCredit
       ? [{ label: 'STORE CREDIT ADJUSTMENT', value: fmtAmt(accountBatch.creditOverride - (accountBatch.calculatedCredit ?? 0)) }] : []),

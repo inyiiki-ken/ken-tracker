@@ -13,7 +13,8 @@ import type { ShipmentPayment } from '@/lib/shipmentPayments';
 import { pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
 import AddShipmentPaymentDialog from './AddShipmentPaymentDialog';
 import { Input } from '@/components/ui/input';
-import { setShipmentStoreCredit } from '@/lib/google-sheets/shipmentPayments';
+import { setCancelledPaymentRefunded, setShipmentStoreCredit } from '@/lib/google-sheets/shipmentPayments';
+import { isPaymentRefunded } from '@/lib/accountsLedger';
 
 export const accountMoney = (n: number) => `AED ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -27,6 +28,20 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
   const [creditEdit, setCreditEdit] = useState<{ key: string; amount: string } | null>(null);
   const [creditSaving, setCreditSaving] = useState(false);
   const [creditError, setCreditError] = useState('');
+  const [refundSaving, setRefundSaving] = useState('');
+  const [refundError, setRefundError] = useState('');
+  async function toggleRefunded(rowKey: string, refunded: boolean) {
+    setRefundSaving(rowKey);
+    setRefundError('');
+    try {
+      await setCancelledPaymentRefunded({ rowKey, refunded });
+      onPaymentClose();
+    } catch (error) {
+      setRefundError(error instanceof Error ? error.message : 'Could not save.');
+    } finally {
+      setRefundSaving('');
+    }
+  }
   const { name, records, batches } = account;
   const rowKeys = new Set(records.concat(account.excludedPayments).map(r => r.rowKey).filter(Boolean));
   const history = payments.filter(p => p.allocations.some(a => rowKeys.has(a.rowKey)));
@@ -53,13 +68,13 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
           <span className={account.due > 0 ? 'text-destructive font-semibold' : 'text-success font-semibold'}>{account.due > 0 ? `Outstanding ${accountMoney(account.due)}` : 'No outstanding balance'}</span>
           {account.credit > 0 && <span className="text-success font-semibold">Store credit {accountMoney(account.credit)}</span>}
           {account.verification && <span className="text-warning">Payment verification pending</span>}
-          {account.excludedPayments.length > 0 && <span className="text-warning">Excluded payments need review</span>}
+          {account.cancelledCredit > 0 && <span className="text-success">Incl. paid on cancelled items {accountMoney(account.cancelledCredit)}</span>}
         </div>
       </div>
       <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
     </button>
     {expanded && <div className="border-t border-border p-3 space-y-3">
-      <p className="text-xs text-muted-foreground">Each shipment includes its own shipping fee. Only payments above its full charges become credit for later shipments, then unshipped items. Unshipped shipping is an estimate until the batch is dispatched. Amounts include payments awaiting verification.</p>
+      <p className="text-xs text-muted-foreground">Each shipment includes its own shipping fee. Only payments above its full charges become credit for later shipments, then unshipped items. Money paid on cancelled / returned items pays the oldest unpaid shipment first. Unshipped shipping is an estimate until the batch is dispatched. Amounts include payments awaiting verification.</p>
       {account.due > 0 && account.credit > 0 && <p className="text-xs text-warning">Credit is reserved for later shipments. Earlier unpaid shipments remain outstanding.</p>}
       <Button size="sm" variant="outline" onClick={() => setInvoice(true)} disabled={!records.length}><FileText className="h-3.5 w-3.5 mr-1" />Customer invoice</Button>
       {batches.map((batch, i) => <div key={batch.key}>
@@ -95,10 +110,19 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
           <details><summary className="cursor-pointer">Covered items</summary>{p.allocations.map(a => <p key={a.rowKey}>{a.description} · {accountMoney(a.amountAED)}</p>)}</details>
         </div>)}
       </details>
-      {account.excludedPayments.length > 0 && <div className="rounded-lg border border-warning/40 p-3 text-xs space-y-2">
-        <p className="font-semibold text-warning">Payments on cancelled / returned items</p>
-        <p>Not counted above. Check whether these payments were refunded or should become credit before changing them.</p>
-        {account.excludedPayments.map(r => <p key={r.id}>{r.itemDescription} · {r.status} · {accountMoney(calcTotalPaid(r))}</p>)}
+      {account.excludedPayments.length > 0 && <div className="rounded-lg border border-success/40 p-3 text-xs space-y-2">
+        <p className="font-semibold text-success">Payments on cancelled / returned items · used as credit {accountMoney(account.cancelledCredit)}</p>
+        <p>This money stays with the customer as store credit and pays the oldest unpaid items first. If you gave the money back, tap Refunded and it stops counting.</p>
+        {account.excludedPayments.map(r => {
+          const refunded = isPaymentRefunded(r);
+          return <div key={r.id} className="flex flex-wrap items-center gap-2">
+            <p className={refunded ? 'line-through text-muted-foreground' : ''}>{r.itemDescription} · {r.status} · {accountMoney(calcTotalPaid(r))}</p>
+            {refunded && <span className="text-muted-foreground">Refunded</span>}
+            {r.rowKey && <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={!paymentsReady || !!refundSaving}
+              onClick={() => void toggleRefunded(r.rowKey!, !refunded)}>{refundSaving === r.rowKey ? 'Saving…' : refunded ? 'Undo refunded' : 'Refunded'}</Button>}
+          </div>;
+        })}
+        {refundError && <p role="alert" className="text-destructive">{refundError}</p>}
       </div>}
     </div>}
     {invoice && <InvoiceModal records={records} accountBatches={batches} onClose={() => setInvoice(false)} />}
