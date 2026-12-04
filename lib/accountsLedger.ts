@@ -143,6 +143,10 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
     const override = saved?.slice(prefix.length);
     if (override && /^\d+$/.test(override) && Number(override) <= 100000000) batch.creditOverride = Number(override);
     batch.creditAdded = batch.creditOverride ?? batch.calculatedCredit;
+    // Credit typed in by hand above what the payments give was usually staff
+    // moving cancelled-item money themselves. Count that money once only.
+    const manualExtra = cents(Math.max(0, batch.creditAdded - batch.calculatedCredit));
+    cancelledPool = cents(cancelledPool - Math.min(cancelledPool, manualExtra));
     credit = cents(credit - batch.creditUsed + batch.creditAdded);
   }
   return {
