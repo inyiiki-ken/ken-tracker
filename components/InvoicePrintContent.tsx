@@ -10,6 +10,7 @@ import { parseBillingModifiers, getTotalChargesAED, getTotalDiscountsAED } from 
 import { brandInitials } from '@/lib/brandSettings';
 import { useBrand } from '@/components/BrandThemeLoader';
 import type { AccountBatch } from '@/lib/accountsLedger';
+import { parseNotes } from '@/lib/notes';
 
 interface Props {
   records: DatabaseRowType[];
@@ -166,6 +167,8 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
     return {
       code: r.orderId || '—',
       desc: r.itemDescription || '—',
+      // The item's own remarks, without the Dispatch/Admin notes stored after them.
+      remark: parseNotes(r.liverAdminRemarks).remarks,
       tog: togLabel(r),
       gramsDisplay,
       isPc: (isPc || isScrewType || isPerPc),
@@ -465,6 +468,7 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
                 <td style={{ border: '1px solid #999', padding: '5px 8px', textAlign: 'center', fontSize: 11, color: '#666' }}>{item.date}</td>
                 <td style={{ border: '1px solid #999', padding: '5px 8px', textAlign: 'center', fontSize: 11, fontWeight: 600 }}>
                   {item.desc.toUpperCase()}
+                  {item.remark && <div style={{ fontSize: 10, fontWeight: 400, fontStyle: 'italic', color: '#444', marginTop: 3, whiteSpace: 'pre-wrap' }}>Remarks: {item.remark}</div>}
                   {item.liver && <div style={{ fontSize: 9, fontWeight: 400, color: '#888', marginTop: 2 }}>Liver: {item.liver}</div>}
                   {mixedMops && item.mop && (
                     <div style={{ marginTop: 4, display: 'flex', justifyContent: 'center' }}>
