@@ -232,12 +232,24 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
     batch.paymentLines = placed.get(batch.key) || [];
     const batchMoney = cents(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0));
     batch.paid = cents(batch.paid + batchMoney);
-    const remaining = cents(batch.charges - batch.paid);
-    batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, remaining)));
-    cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
-    batch.creditUsed = cents(Math.min(credit, Math.max(0, remaining - batch.cancelledCreditUsed)));
-    batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
-    batch.calculatedCredit = cents(Math.max(0, -remaining));
+    if (batchMoney > 0) {
+      // Batch payments: store credit from earlier batches is used first, then
+      // the payments, so anything paid above the rest shows as overpaid.
+      const beforePayments = cents(batch.charges - (batch.paid - batchMoney));
+      batch.creditUsed = cents(Math.min(credit, Math.max(0, beforePayments)));
+      const left = cents(beforePayments - batch.creditUsed - batchMoney);
+      batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, left)));
+      cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
+      batch.due = cents(Math.max(0, left - batch.cancelledCreditUsed));
+      batch.calculatedCredit = cents(Math.max(0, -left));
+    } else {
+      const remaining = cents(batch.charges - batch.paid);
+      batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, remaining)));
+      cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
+      batch.creditUsed = cents(Math.min(credit, Math.max(0, remaining - batch.cancelledCreditUsed)));
+      batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
+      batch.calculatedCredit = cents(Math.max(0, -remaining));
+    }
     const prefix = creditOverridePrefix(key, batch.key);
     const saved = batch.records.find(r => r.storeCreditOverride?.startsWith(prefix))?.storeCreditOverride;
     const override = saved?.slice(prefix.length);

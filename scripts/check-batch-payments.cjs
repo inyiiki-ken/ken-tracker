@@ -119,7 +119,7 @@ ok('every item gets its part of the batch money, so one-item checks see it paid'
   setKnownBatchPayments([]);
 });
 
-ok('Mai Mai example: 4 payments on Ready to ship, one item cancelled, 76 credit from Batch 1', () => {
+ok('Mai Mai example: 76 credit first, then 4 payments on Ready to ship, one item cancelled', () => {
   const rows = [
     item(1, { status: 'Delivered', shipmentId: 'b1', dispatchDate: '2026-11-04T10:00:00Z', clientRate: 1000 }),
     item(2, { clientRate: 32973, freeSf: 'PROMO:AED:450' }), item(3, { status: 'Cancelled', clientRate: 996 }),
@@ -134,11 +134,12 @@ ok('Mai Mai example: 4 payments on Ready to ship, one item cancelled, 76 credit 
   const ready = a.batches.find(b => b.key === 'pending'), waiting = a.batches.find(b => b.key === 'pending:waiting');
   assert.equal(ready.charges, 33423);
   assert.equal(ready.paid, 33869);
-  assert.equal(ready.overpaid, 446);
+  assert.equal(ready.creditUsed, 76, 'store credit is used first, before the payments');
+  assert.equal(ready.overpaid, 522);
   assert.equal(ready.due, 0);
   assert.equal(a.cancelledCredit, 0);
-  assert.equal(waiting.creditUsed, 76);
-  assert.equal(waiting.due, 7737);
+  assert.equal(waiting.creditUsed, 0);
+  assert.equal(waiting.due, 7813);
 });
 
 console.log(n + ' batch payment checks passed.');
