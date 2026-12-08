@@ -23,7 +23,7 @@ import { customersEverWithOtherLivers, customersWithOtherLivers, sharedShippingC
 import { buildCustomerMemory, fillFromMemory, isSpellingFix, rememberedNote, UPLOAD_FILL_FIELDS, type CustomerMemory } from "@/lib/customerMemory";
 import { readStoredCustomers, rememberAliases } from "./customerMemoryStore";
 import { readShipmentPayments } from './shipmentPaymentStore';
-import { attachShipmentPayments } from '@/lib/shipmentPayments';
+import { attachShipmentPayments, isBatchPayment, type ShipmentPayment } from '@/lib/shipmentPayments';
 
 
 /**
@@ -228,7 +228,7 @@ function redactAuditEmails(trail: string, me: string): string {
  * it with Done requests / Confirmed reports (finishedAfterLoad), so the phone's
  * clock never decides whether her items are still moving.
  */
-export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ records: DatabaseRowType[]; readAt: string }> {
+export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ records: DatabaseRowType[]; readAt: string; batchPayments?: ShipmentPayment[] }> {
   const access = await getSessionAccess();
   // Signed in but not in the Roles tab: nothing to show (the app says Access denied).
   if (!access.all && access.roles.length === 0) return { records: [], readAt: new Date().toISOString() };
@@ -238,8 +238,10 @@ export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ re
   const readAt = new Date().toISOString();
   const rows = await sheet.getRows();
   const aliases = await getTenantColumnAliases();
-  const all = attachShipmentPayments(rows.map((r) => rowToDatabaseRecord(r, aliases)), await readShipmentPayments());
-  if (access.all || !isLiverOnly(access.roles)) return { records: all, readAt };
+  const payments = await readShipmentPayments();
+  const all = attachShipmentPayments(rows.map((r) => rowToDatabaseRecord(r, aliases)), payments);
+  // Batch payments are placed on the screen (they need prices); livers never get them.
+  if (access.all || !isLiverOnly(access.roles)) return { records: all, readAt, batchPayments: payments.filter(p => isBatchPayment(p) && !p.deletedAt) };
 
   // A liver only ever gets her own items (her "name" in the Roles tab). No
   // name yet ⇒ nothing; the Liver tab explains what to ask the admin.

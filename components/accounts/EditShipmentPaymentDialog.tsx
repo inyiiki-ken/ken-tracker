@@ -36,7 +36,8 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
   // Items covered but no longer listed (e.g. now cancelled) can only be kept as they are.
   const unlisted = payment.allocations.filter(a => !candidates.some(r => r.rowKey === a.rowKey));
   const sameItems = rows.length === payment.allocations.length && rows.every(r => r.rowKey && allocated.has(r.rowKey));
-  const itemsChanged = !sameItems || scope !== (wholeMatches ? payment.scope : 'items');
+  const isBatch = payment.mode === 'batch';
+  const itemsChanged = !isBatch && (!sameItems || scope !== (wholeMatches ? payment.scope : 'items'));
   const valid = /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0 && Number(amount) <= 100000000 && !!date && !!method.trim()
     && (!itemsChanged || rows.length > 0);
 
@@ -75,7 +76,7 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
           {[...new Set([...METHODS, payment.method])].map(m => <option key={m}>{m}</option>)}
         </select></label>
         <label className="block text-sm">Reference / note (optional)<Input maxLength={500} value={reference} onChange={e => setReference(e.target.value)} /></label>
-        <div className="space-y-2">
+        {isBatch ? <p className="text-xs text-muted-foreground">This payment belongs to its whole batch, so there are no items to pick.</p> : <div className="space-y-2">
           <p className="text-sm font-medium">Items this payment covers</p>
           {oneBatch && <div className="flex flex-wrap gap-4 text-sm">
             <label><input type="radio" name="edit-payment-scope" checked={scope === 'shipment'} onChange={() => setScope('shipment')} /> Whole shipment ({oneBatch.records.length} items)</label>
@@ -87,7 +88,7 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
           </div>}
           {unlisted.length > 0 && <p className="text-xs text-warning">{unlisted.length} covered item{unlisted.length > 1 ? 's are' : ' is'} cancelled/returned or no longer in this shipment ({unlisted.map(a => a.description).join(', ')}). Leave the items unchanged to keep them, or pick new items to replace them.</p>}
           <p className="text-xs text-muted-foreground">{itemsChanged ? `${rows.length} items will be covered.` : 'Items unchanged.'} The amount is shared evenly across the covered items.</p>
-        </div>
+        </div>}
       </fieldset>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {confirmDelete

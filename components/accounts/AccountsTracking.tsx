@@ -8,13 +8,13 @@ import { Input } from '@/components/ui/input';
 import { TabProps } from '@/types';
 import { applySearch } from '@/lib/formatters';
 import { businessDay } from '@/lib/calculations';
-import { buildAccounts } from '@/lib/accountsLedger';
+import { buildAccounts, setKnownBatchPayments } from '@/lib/accountsLedger';
 import TabHeader from '@/components/TabHeader';
 import AccountsCustomerCard from './AccountsCustomerCard';
 import AddClientModal from './AddClientModal';
 import { Plus } from 'lucide-react';
 import { getShipmentPayments } from '@/lib/api';
-import { attachShipmentPayments, type ShipmentPayment } from '@/lib/shipmentPayments';
+import { attachShipmentPayments, isBatchPayment, type ShipmentPayment } from '@/lib/shipmentPayments';
 
 export default function AccountsTracking({ records, searchQuery, onSearchChange, onUpdate, userFirstName, userEmail, onRefresh }: TabProps) {
   const [showAddModal, setShowAddModal] = useState(false);
@@ -31,7 +31,11 @@ export default function AccountsTracking({ records, searchQuery, onSearchChange,
     catch { if (request === paymentRead.current) setPaymentError('Payment history could not be loaded. Retry before adding a payment.'); }
   }
   useEffect(() => { void loadPayments(); }, [records]);
-  const accounts = useMemo(() => buildAccounts(payments ? attachShipmentPayments(records, payments) : records), [records, payments]);
+  const accounts = useMemo(() => {
+    if (!payments) return buildAccounts(records);
+    setKnownBatchPayments(payments);
+    return buildAccounts(attachShipmentPayments(records, payments), payments.filter(p => isBatchPayment(p) && !p.deletedAt));
+  }, [records, payments]);
   function paymentSaved(payment: ShipmentPayment) {
     paymentRead.current++;
     setPayments(prev => [...(prev || []).filter(p => p.id !== payment.id), payment]);

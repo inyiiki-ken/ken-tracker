@@ -120,6 +120,8 @@ export async function updateShipmentPayment(input: ShipmentPaymentUpdateInput): 
       throw new Error('Check the payment amount, date and selected items.');
     }
     const old = await currentPayment(input.id, input.revision);
+    // A batch payment belongs to the whole batch: there are no items to pick.
+    if (old.mode === 'batch' && input.items) throw new Error('Check the payment amount, date and selected items.');
     let allocations: ShipmentPayment['allocations'];
     const changes: string[] = [];
     if (input.items) {
@@ -212,6 +214,7 @@ export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<S
   const email = await requireRole(ROLES);
   const run = async () => {
     if (!/^[a-f0-9-]{36}$/i.test(input.id) || !['shipment', 'items'].includes(input.scope)
+      || (input.mode !== undefined && (input.mode !== 'batch' || input.scope !== 'shipment'))
       || !Number.isFinite(input.amountAED) || input.amountAED <= 0 || input.amountAED > 100000000
       || Math.abs(input.amountAED * 100 - Math.round(input.amountAED * 100)) > 0.00001
       || !/^\d{4}-\d{2}-\d{2}$/.test(input.date) || new Date(input.date).toISOString().slice(0, 10) !== input.date
@@ -240,6 +243,7 @@ export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<S
     if (input.scope === 'shipment' && selected.length !== currentBatch.length) throw new Error('The shipment items changed. Refresh before paying the whole shipment.');
     await ensureRowKeys(db, selected);
     const payment: ShipmentPayment = {
+      ...(input.mode === 'batch' ? { mode: 'batch' as const } : {}),
       id: input.id, accountKey: input.accountKey, customerName: customer[0].minerName || 'Customer',
       batchKey: input.batchKey, scope: input.scope, amountAED: input.amountAED,
       date: input.date, method: input.method.trim(), reference: input.reference.trim(),

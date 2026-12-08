@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '@/lib/auth';
+import { applyBatchPayments, setKnownBatchPayments } from '@/lib/accountsLedger';
+import type { ShipmentPayment } from '@/lib/shipmentPayments';
 import { getMyRoles, getRecords, getRoles, getRatesConfig, getPricingConfig, getTabConfig, getBusinessConfig, getLabelConfig, getAppConfig, getMasterlistMapping, getOptionsConfig, getCustomToggles, updateRecord, bulkUpdateRecords } from '@/lib/api';
 import { applyPricingConfig, hasCachedPricing } from '@/lib/pricingConfig';
 import { trimAudit } from '@/lib/auditTrim';
@@ -94,6 +96,7 @@ function AppContent() {
   const [records, setRecords] = useState<DatabaseRowType[]>([]);
   // When the server read them (its clock), for the Liver tab's item locks.
   const [recordsReadAt, setRecordsReadAt] = useState(0);
+  const [batchPayments, setBatchPayments] = useState<ShipmentPayment[]>([]);
   const recordsRef = useRef<DatabaseRowType[]>([]);
   useEffect(() => { recordsRef.current = records; }, [records]);
   const [loading, setLoading] = useState(true);
@@ -166,6 +169,8 @@ function AppContent() {
       ]);
       if (recordsRes) {
         const loaded = recordsRes.records as DatabaseRowType[];
+        setKnownBatchPayments(recordsRes.batchPayments);
+        setBatchPayments(recordsRes.batchPayments || []);
         setRecords(loaded);
         setRecordsReadAt(Date.parse(recordsRes.readAt) || Date.now());
         setKnownStatuses(loaded);
@@ -319,6 +324,10 @@ function AppContent() {
   }, [activeTab]);
 
   const clientMilestones = useMemo(() => computeClientMilestones(records), [records]);
+  // Each item's part of its batch's payments, worked out with this tenant's
+  // prices (tabConfigVersion bumps once pricing has loaded), so Admin, Dispatch
+  // and Invoicing see a paid batch as paid.
+  const paidRecords = useMemo(() => applyBatchPayments(records, batchPayments), [records, batchPayments, tabConfigVersion]);
 
   // Share "developer / previewing" with every component (rates editor etc.).
   useEffect(() => {
@@ -538,16 +547,16 @@ function AppContent() {
         </div>
       )}
       {shownTab === 'admin' && (
-        <AdminPipeline onBulkUpdate={handleBulkUpdate} records={records} searchQuery={searchQueries.admin} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} userFirstName={user.firstName} onRefresh={() => fetchData(true)} />
+        <AdminPipeline onBulkUpdate={handleBulkUpdate} records={paidRecords} searchQuery={searchQueries.admin} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} userFirstName={user.firstName} onRefresh={() => fetchData(true)} />
       )}
       {shownTab === 'dispatch' && (
-        <DispatchBoard onBulkUpdate={handleBulkUpdate} records={records} searchQuery={searchQueries.dispatch} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} clientMilestones={clientMilestones} onRefresh={() => fetchData(true)} />
+        <DispatchBoard onBulkUpdate={handleBulkUpdate} records={paidRecords} searchQuery={searchQueries.dispatch} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} clientMilestones={clientMilestones} onRefresh={() => fetchData(true)} />
       )}
       {shownTab === 'accounts' && (
-        <AccountsTracking records={records} searchQuery={searchQueries.accounts} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} userFirstName={user.firstName} onRefresh={() => fetchData(true)} />
+        <AccountsTracking records={paidRecords} searchQuery={searchQueries.accounts} onSearchChange={handleSearchChange} onUpdate={handleUpdate} userEmail={user.email} userFirstName={user.firstName} onRefresh={() => fetchData(true)} />
       )}
       {shownTab === 'bossing' && (
-        <BossingDashboard records={records} searchQuery={searchQueries.bossing} onSearchChange={handleSearchChange} onUpdate={handleUpdate} />
+        <BossingDashboard records={paidRecords} searchQuery={searchQueries.bossing} onSearchChange={handleSearchChange} onUpdate={handleUpdate} />
       )}
       {shownTab === 'liver' && !lockedLiverName && !picksLiver && (
         <div className="px-4 py-16 text-center text-sm text-muted-foreground">
@@ -560,13 +569,13 @@ function AppContent() {
       )}
       {/* A liver-only user has only her own rows, so loyalty counts would be short: no badge. */}
       {shownTab === 'liver' && (lockedLiverName || picksLiver) && (
-        <LiverDashboard records={records} searchQuery={searchQueries.liver} onSearchChange={handleSearchChange} onUpdate={handleUpdate} lockedLiverName={lockedLiverName} defaultLiver={picksLiver ? ownLiverName : undefined} onRefresh={() => fetchData(true)} previewing={previewing} clientMilestones={liverOnly ? undefined : clientMilestones} recordsReadAt={recordsReadAt} />
+        <LiverDashboard records={paidRecords} searchQuery={searchQueries.liver} onSearchChange={handleSearchChange} onUpdate={handleUpdate} lockedLiverName={lockedLiverName} defaultLiver={picksLiver ? ownLiverName : undefined} onRefresh={() => fetchData(true)} previewing={previewing} clientMilestones={liverOnly ? undefined : clientMilestones} recordsReadAt={recordsReadAt} />
       )}
       {shownTab === 'purchasing' && (
         <PurchasingTab userEmail={user.email} />
       )}
       {shownTab === 'invoicing' && (
-        <InvoicingTab records={records} searchQuery={searchQueries.invoicing} onSearchChange={handleSearchChange} onUpdate={handleUpdate} onRefresh={() => fetchData(true)} />
+        <InvoicingTab records={paidRecords} searchQuery={searchQueries.invoicing} onSearchChange={handleSearchChange} onUpdate={handleUpdate} onRefresh={() => fetchData(true)} />
       )}
       {shownTab === 'livesellers' && (devSeesAll || !isTabHidden('livesellers')) && (
         <LiveSellersTab records={records} onRecordsChanged={() => fetchData(true)} canEditSettings={effectiveRoles.includes('super_admin') || effectiveRoles.includes('admin')} />
@@ -578,7 +587,7 @@ function AppContent() {
         <QuickFind
           open={quickFindOpen}
           onOpenChange={setQuickFindOpen}
-          records={records}
+          records={paidRecords}
           tabs={visibleTabs}
           searchableTabs={quickFindSearchable}
           onJump={quickFindJump}

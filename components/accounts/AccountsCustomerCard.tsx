@@ -70,6 +70,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
           <span>Charges {accountMoney(account.charges)}</span><span>Payments {accountMoney(account.paid)}</span>
           <span className={account.due > 0 ? 'text-destructive font-semibold' : 'text-success font-semibold'}>{account.due > 0 ? `Outstanding ${accountMoney(account.due)}` : 'No outstanding balance'}</span>
           {account.credit > 0 && <span className="text-success font-semibold">Store credit {accountMoney(account.credit)}</span>}
+          {account.overpaid > 0 && <span className="text-warning font-semibold">Overpaid {accountMoney(account.overpaid)} (not store credit yet)</span>}
           {account.verification && <span className="text-warning">Payment verification pending</span>}
           {account.cancelledCredit > 0 && <span className="text-success">Incl. paid on cancelled items {accountMoney(account.cancelledCredit)}</span>}
         </div>
@@ -77,7 +78,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
       <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${expanded ? 'rotate-180' : ''}`} />
     </button>
     {expanded && <div className="border-t border-border p-3 space-y-3">
-      <p className="text-xs text-muted-foreground">Each shipment includes its own shipping fee. Only payments above its full charges become credit for later shipments, then unshipped items. Money paid on cancelled / returned items pays the oldest unpaid shipment first. Unshipped shipping is an estimate until the batch is dispatched. Amounts include payments awaiting verification.</p>
+      <p className="text-xs text-muted-foreground">Each shipment includes its own shipping fee. A payment added here belongs to its whole batch: cancelling or adding items changes the batch total, not the payment, and money above the total shows as overpaid until you move it to store credit. Older per-item payments above a shipment's charges become credit for later shipments, then unshipped items. Money paid on cancelled / returned items pays the oldest unpaid shipment first. Unshipped shipping is an estimate until the batch is dispatched. Amounts include payments awaiting verification.</p>
       {account.due > 0 && account.credit > 0 && <p className="text-xs text-warning">Credit is reserved for later shipments. Earlier unpaid shipments remain outstanding.</p>}
       <Button size="sm" variant="outline" onClick={() => setInvoice(true)} disabled={!records.length}><FileText className="h-3.5 w-3.5 mr-1" />Customer invoice</Button>
       {batches.map((batch, i) => <div key={batch.key}>
@@ -88,6 +89,9 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
           setCreditError('');
           setCreditEdit({ key: batch.key, amount: String(batch.creditOverride ?? Math.round(batch.calculatedCredit ?? 0)) });
         }}>{batch.creditOverride === undefined ? 'Set store credit' : 'Edit store credit'}</Button>}
+        {!batch.pending && batch.overpaid >= 1 && <Button className="mb-3 ml-2" size="sm" variant="outline" disabled={!paymentsReady || creditSaving}
+          onClick={() => void saveCredit(batch, Math.floor((batch.creditOverride ?? 0) + batch.overpaid))}>Move AED {Math.floor(batch.overpaid).toLocaleString('en-US')} overpaid to store credit</Button>}
+        {batch.pending && batch.overpaid > 0 && <p className="mb-3 text-xs text-warning">Overpaid {accountMoney(batch.overpaid)} stays with this batch. Once it ships you can move it to store credit.</p>}
         {creditEdit?.key === batch.key && <form className="mb-3 flex flex-wrap items-end gap-2" onSubmit={event => {
           event.preventDefault();
           if (/^\d+$/.test(creditEdit.amount)) void saveCredit(batch, Number(creditEdit.amount));
@@ -113,7 +117,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
               ? <span className="text-destructive font-semibold">Deleted</span>
               : <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={!paymentsReady} onClick={() => setEditing(p)}>Edit</Button>}
           </div>
-          <p className={p.deletedAt ? 'line-through' : ''}>{p.scope === 'shipment' ? 'Whole shipment' : 'Selected items'} · {p.allocations.length} items · {p.reference || 'No reference'}</p>
+          <p className={p.deletedAt ? 'line-through' : ''}>{p.mode === 'batch' ? 'Whole batch' : p.scope === 'shipment' ? 'Whole shipment (shared per item)' : 'Selected items'} · {p.allocations.length} items · {p.reference || 'No reference'}</p>
           <p className="text-muted-foreground">Recorded {formatDate(p.createdAt)} by {p.createdBy}{p.deletedAt ? ` · Deleted ${formatDate(p.deletedAt)} by ${p.deletedBy}` : ''}</p>
           <details><summary className="cursor-pointer">Covered items</summary>{p.allocations.map(a => <p key={a.rowKey}>{a.description} · {accountMoney(a.amountAED)}</p>)}</details>
           {!!p.edits?.length && <details><summary className="cursor-pointer">Edit history ({p.edits.length})</summary>{p.edits.map((e, i) => <div key={i} className="mt-1">
