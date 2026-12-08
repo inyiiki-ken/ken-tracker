@@ -12,6 +12,7 @@ import { calcTotalPaid } from '@/lib/calculations';
 import type { ShipmentPayment } from '@/lib/shipmentPayments';
 import { pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
 import AddShipmentPaymentDialog from './AddShipmentPaymentDialog';
+import EditShipmentPaymentDialog from './EditShipmentPaymentDialog';
 import { Input } from '@/components/ui/input';
 import { setCancelledPaymentRefunded, setShipmentStoreCredit } from '@/lib/google-sheets/shipmentPayments';
 import { isPaymentRefunded } from '@/lib/accountsLedger';
@@ -25,6 +26,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
   const [expanded, setExpanded] = useState(false);
   const [invoice, setInvoice] = useState(false);
   const [paymentBatch, setPaymentBatch] = useState<AccountBatch | null>(null);
+  const [editing, setEditing] = useState<ShipmentPayment | null>(null);
   const [creditEdit, setCreditEdit] = useState<{ key: string; amount: string } | null>(null);
   const [creditSaving, setCreditSaving] = useState(false);
   const [creditError, setCreditError] = useState('');
@@ -45,6 +47,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
   const { name, records, batches } = account;
   const rowKeys = new Set(records.concat(account.excludedPayments).map(r => r.rowKey).filter(Boolean));
   const history = payments.filter(p => p.allocations.some(a => rowKeys.has(a.rowKey)));
+  const activeCount = history.filter(p => !p.deletedAt).length;
   async function saveCredit(batch: AccountBatch, amount: number | null) {
     setCreditSaving(true);
     setCreditError('');
@@ -101,13 +104,22 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
         </form>}
       </div>)}
       <details className="rounded-lg border border-border p-3 text-sm">
-        <summary className="cursor-pointer font-semibold">Shipment payment history ({history.length})</summary>
-        <p className="text-xs text-muted-foreground my-2">New shipment payments appear here. Older item downpayments remain in the item details and are included in the totals.</p>
-        {history.map(p => <div key={p.id} className="border-t border-border py-2 text-xs space-y-1">
-          <p className="font-semibold">{formatDate(p.date)} · {accountMoney(p.amountAED)} · {p.method}</p>
-          <p>{p.scope === 'shipment' ? 'Whole shipment' : 'Selected items'} · {p.allocations.length} items · {p.reference || 'No reference'}</p>
-          <p className="text-muted-foreground">Recorded {formatDate(p.createdAt)} by {p.createdBy}</p>
+        <summary className="cursor-pointer font-semibold">Shipment payment history ({activeCount}{history.length > activeCount ? ` · ${history.length - activeCount} deleted` : ''})</summary>
+        <p className="text-xs text-muted-foreground my-2">New shipment payments appear here. Tap Edit to fix a wrong amount, method, date, note or items, or to delete a payment. Older item downpayments remain in the item details and are included in the totals.</p>
+        {history.map(p => <div key={p.id} className={`border-t border-border py-2 text-xs space-y-1 ${p.deletedAt ? 'opacity-60' : ''}`}>
+          <div className="flex items-start gap-2">
+            <p className={`flex-1 font-semibold ${p.deletedAt ? 'line-through' : ''}`}>{formatDate(p.date)} · {accountMoney(p.amountAED)} · {p.method}</p>
+            {p.deletedAt
+              ? <span className="text-destructive font-semibold">Deleted</span>
+              : <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={!paymentsReady} onClick={() => setEditing(p)}>Edit</Button>}
+          </div>
+          <p className={p.deletedAt ? 'line-through' : ''}>{p.scope === 'shipment' ? 'Whole shipment' : 'Selected items'} · {p.allocations.length} items · {p.reference || 'No reference'}</p>
+          <p className="text-muted-foreground">Recorded {formatDate(p.createdAt)} by {p.createdBy}{p.deletedAt ? ` · Deleted ${formatDate(p.deletedAt)} by ${p.deletedBy}` : ''}</p>
           <details><summary className="cursor-pointer">Covered items</summary>{p.allocations.map(a => <p key={a.rowKey}>{a.description} · {accountMoney(a.amountAED)}</p>)}</details>
+          {!!p.edits?.length && <details><summary className="cursor-pointer">Edit history ({p.edits.length})</summary>{p.edits.map((e, i) => <div key={i} className="mt-1">
+            <p className="text-muted-foreground">{formatDate(e.at)} {new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {e.by}</p>
+            {e.changes.map((c, j) => <p key={j}>{c}</p>)}
+          </div>)}</details>}
         </div>)}
       </details>
       {account.excludedPayments.length > 0 && <div className="rounded-lg border border-success/40 p-3 text-xs space-y-2">
@@ -126,6 +138,7 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
       </div>}
     </div>}
     {invoice && <InvoiceModal records={records} accountBatches={batches} onClose={() => setInvoice(false)} />}
+    {editing && <EditShipmentPaymentDialog account={account} payment={editing} onClose={() => { setEditing(null); onPaymentClose(); }} onSaved={p => { setEditing(null); onPaymentSaved(p); }} />}
     {paymentBatch && <AddShipmentPaymentDialog account={account} batch={paymentBatch} onClose={() => { setPaymentBatch(null); onPaymentClose(); }} onSaved={p => { setPaymentBatch(null); onPaymentSaved(p); }} />}
   </section>;
 }
