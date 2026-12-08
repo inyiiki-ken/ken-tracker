@@ -350,8 +350,16 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
     ...(ccFee > 0 ? [{ label: 'CC SURCHARGE', value: fmtAmt(ccFee) }] : []),
     ...(netAdjustments !== 0 ? [{ label: netAdjustments < 0 ? 'NET DISCOUNTS' : 'NET ADDITIONAL CHARGES', value: `${netAdjustments < 0 ? '- ' : ''}${fmtAmt(Math.abs(netAdjustments))}` }] : []),
     { label: 'TOTAL INVOICE AMOUNT', value: fmtAmt(accountBatch.charges) },
+    // Store credit is used before the payments, so it is listed first.
+    ...(accountBatch.paymentLines?.length && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
+    // Each payment made on the whole batch, with its date.
+    ...(accountBatch.paymentLines ?? []).map(l => ({
+      label: `PAID ${new Date(l.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}${l.method ? ` · ${l.method.toUpperCase()}` : ''}`,
+      value: `- ${fmtAmt(l.amountAED)}`,
+    })),
     ...(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0) > 0 ? [{ label: 'TOTAL PAID', value: `- ${fmtAmt(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0))}`, red: true }] : []),
-    ...(accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
+    ...((accountBatch.overpaid ?? 0) > 0 ? [{ label: 'OVERPAID', value: fmtAmt(accountBatch.overpaid), green: true }] : []),
+    ...(!accountBatch.paymentLines?.length && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
     ...(accountBatch.creditOverride !== undefined && accountBatch.creditOverride !== accountBatch.calculatedCredit
       ? [{ label: 'STORE CREDIT ADJUSTMENT', value: fmtAmt(accountBatch.creditOverride - (accountBatch.calculatedCredit ?? 0)) }] : []),
     ...(accountBatch.creditAdded > 0 ? [{ label: 'STORE CREDIT CARRIED FORWARD', value: fmtAmt(accountBatch.creditAdded), green: true }] : []),

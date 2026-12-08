@@ -124,6 +124,7 @@ function AccountsClientCard({ minerName, records, batch, title, onUpdate }: Prop
             {batch.cancelledCreditUsed > 0 && <span className="text-success">Paid on cancelled items: AED {batch.cancelledCreditUsed.toFixed(2)}</span>}
             {batch.creditUsed > 0 && <span className="text-success">Credit applied: AED {batch.creditUsed.toFixed(2)}</span>}
             {batch.creditAdded > 0 && <span className="text-success">Credit carried forward: AED {batch.creditAdded.toFixed(2)}</span>}
+            {batch.overpaid > 0 && <span className="text-warning font-semibold">Overpaid: AED {batch.overpaid.toFixed(2)} (not store credit yet)</span>}
             <span className={batch.due > 0 ? 'text-destructive font-semibold' : 'text-success'}>{batch.due > 0 ? 'Remaining: AED ' + batch.due.toFixed(2) : 'Paid / covered'}</span>
           </div>
           {batch.uncertain && <p className="text-xs text-warning mt-2">Legacy shipment: original dispatch details are incomplete. Check item history if this batch needs separating.</p>}

@@ -14,8 +14,33 @@ export interface ShipmentPayment {
   createdBy: string;
   requestSignature: string;
   allocations: { rowKey: string; amountAED: number; description: string }[];
+  /** 'batch': the money belongs to the whole batch, not to item shares. The
+   * allocations then only record which items the batch held when it was paid
+   * (older app versions still read them as shares). */
+  mode?: 'batch';
+  /** Bumped on every edit or delete; the screen sends the revision it saw. */
+  revision?: number;
+  /** Deleted payments stay in the ledger, crossed out, and count nowhere. */
+  deletedAt?: string;
+  deletedBy?: string;
+  edits?: ShipmentPaymentEdit[];
 }
+export interface ShipmentPaymentEdit { at: string; by: string; changes: string[] }
+export interface ShipmentPaymentUpdateInput {
+  id: string;
+  revision: number;
+  amountAED: number;
+  date: string;
+  method: string;
+  reference: string;
+  scope: 'shipment' | 'items';
+  /** Null keeps the covered items as they are. */
+  items: { id: number; rowKey: string; fingerprint: string }[] | null;
+}
+export const isActivePayment = (p: ShipmentPayment) => !p.deletedAt;
+export const isBatchPayment = (p: ShipmentPayment) => p.mode === 'batch';
 export interface ShipmentPaymentInput {
+  mode?: 'batch';
   id: string;
   accountKey: string;
   batchKey: string;
@@ -46,7 +71,8 @@ export function attachShipmentPayments(records: DatabaseRowType[], payments: Shi
   const byKey = new Map<string, number>();
   const seen = new Set<string>();
   for (const p of payments) {
-    if (seen.has(p.id)) continue;
+    // Batch payments are not item shares: lib/accountsLedger places them per batch.
+    if (seen.has(p.id) || p.deletedAt || isBatchPayment(p)) continue;
     seen.add(p.id);
     for (const a of p.allocations) byKey.set(a.rowKey, (byKey.get(a.rowKey) || 0) + Math.round(a.amountAED * 100));
   }

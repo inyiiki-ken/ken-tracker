@@ -2,6 +2,8 @@ import type { DatabaseRowType } from '@/types';
 import { getAppConfig, isSaleStatus } from '@/lib/appConfig';
 import { businessDay, calcGroupBalance, calcShippingFee, calcTotalPaid, customerKey, parseDateRobust, shippingFeeRow } from '@/lib/calculations';
 import { fulfilmentStage } from '@/lib/fulfilment';
+import { calcCCFee, calcItemPriceAED, netChargeAED } from '@/lib/calculations';
+import { isBatchPayment, type ShipmentPayment } from '@/lib/shipmentPayments';
 
 const normalize = (s?: string) => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
 const cents = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -46,7 +48,13 @@ export interface AccountBatch {
   calculatedCredit?: number;
   creditOverride?: number;
   due: number;
+  /** Batch payments (money for the whole batch) placed on this batch, oldest first. */
+  paymentLines: BatchPaymentLine[];
+  /** Paid above the batch's charges by batch payments. Not store credit until staff move it. */
+  overpaid: number;
 }
+
+export interface BatchPaymentLine { id: string; date: string; method: string; reference: string; amountAED: number }
 
 export interface CustomerAccount {
   key: string;
@@ -60,6 +68,8 @@ export interface CustomerAccount {
   charges: number;
   due: number;
   credit: number;
+  /** Sum of the batches' overpaid amounts (not store credit yet). */
+  overpaid: number;
   verification: boolean;
 }
 
@@ -89,14 +99,98 @@ export function accountBatchIdentity(r: DatabaseRowType, timezoneOffsetMs?: numb
   return { key: 'unknown-shipment', pending: false, uncertain: true };
 }
 
-export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAccount {
+
+// Batch payments loaded for this tenant (Accounts and the main screen set
+// them), so every screen that builds an account places them the same way.
+let knownBatchPayments: ShipmentPayment[] = [];
+export function setKnownBatchPayments(payments: ShipmentPayment[] | null | undefined): void {
+  knownBatchPayments = (payments || []).filter(p => isBatchPayment(p) && !p.deletedAt);
+}
+export function getKnownBatchPayments(): ShipmentPayment[] { return knownBatchPayments; }
+
+const withoutBatchMoney = (r: DatabaseRowType): DatabaseRowType => (r.batchPaymentAED ? { ...r, batchPaymentAED: 0 } : r);
+
+/** What one item still needs before batch money: price, card fee and extra charges minus its own payments. */
+function itemNeed(r: DatabaseRowType): number {
+  return cents(Math.max(0, calcItemPriceAED(r) + calcCCFee(r) + netChargeAED(r) - calcTotalPaid(withoutBatchMoney(r))));
+}
+
+/**
+ * Places each batch payment on the batch that holds its items now. A payment
+ * belongs to the whole batch: cancelling an item lowers the batch total and
+ * adding one raises it, the payment stays. When its items now sit in more than
+ * one batch (part of the parcel shipped), the earliest batch is paid up to its
+ * charges first and the rest stays with the items left behind. A payment whose
+ * items were all cancelled goes to the unshipped batch, else the newest one.
+ */
+function placeBatchPayments(source: DatabaseRowType[], batches: { key: string; records: DatabaseRowType[]; need: number }[], accountKey: string, payments: ShipmentPayment[]): Map<string, BatchPaymentLine[]> {
+  const placed = new Map<string, BatchPaymentLine[]>(batches.map(b => [b.key, []]));
+  if (!batches.length) return placed;
+  const ownKeys = new Set(source.map(r => r.rowKey).filter(Boolean) as string[]);
+  const mine = payments.filter(p => p.accountKey === accountKey || p.allocations.some(a => ownKeys.has(a.rowKey)))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const batchOf = new Map<string, number>();
+  batches.forEach((b, i) => b.records.forEach(r => { if (r.rowKey) batchOf.set(r.rowKey, i); }));
+  const left = batches.map(b => b.need);
+  for (const p of mine) {
+    let targets = [...new Set(p.allocations.map(a => batchOf.get(a.rowKey)).filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
+    if (!targets.length) {
+      const pending = batches.findIndex(b => b.key === p.batchKey);
+      targets = [pending >= 0 ? pending : batches.length - 1];
+    }
+    let money = Math.round(p.amountAED * 100);
+    targets.forEach((i, n) => {
+      const last = n === targets.length - 1;
+      const give = last ? money : Math.min(money, Math.max(0, Math.round(left[i] * 100)));
+      if (give <= 0) return;
+      money -= give;
+      left[i] = cents(left[i] - give / 100);
+      placed.get(batches[i].key)!.push({ id: p.id, date: p.date, method: p.method, reference: p.reference, amountAED: give / 100 });
+    });
+  }
+  return placed;
+}
+
+/**
+ * Gives every item its part of the batch payments, so screens that check one
+ * item (Dispatch "paid", Admin, Invoicing) see the batch's money. Items are
+ * filled in order; shipping and anything paid above the items sits on the
+ * batch's first item. Worked out fresh each time, so it follows cancels and
+ * added items. Rows are returned unchanged when there are no batch payments.
+ */
+export function applyBatchPayments(records: DatabaseRowType[], payments: ShipmentPayment[] = knownBatchPayments): DatabaseRowType[] {
+  const active = payments.filter(p => isBatchPayment(p) && !p.deletedAt);
+  if (!active.length) return records.some(r => r.batchPaymentAED) ? records.map(withoutBatchMoney) : records;
+  const amounts = new Map<number, number>();
+  for (const [key, rows] of groupAccounts(records)) {
+    const account = buildAccount(key, rows, active);
+    for (const batch of account.batches) {
+      let money = Math.round(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0) * 100);
+      if (money <= 0 || !batch.records.length) continue;
+      for (const r of batch.records) {
+        const give = Math.min(money, Math.round(itemNeed(r) * 100));
+        if (give > 0) { amounts.set(r.id, give); money -= give; }
+      }
+      const first = batch.records[0].id;
+      if (money > 0) amounts.set(first, (amounts.get(first) || 0) + money);
+    }
+  }
+  return records.map(r => {
+    const value = (amounts.get(r.id) || 0) / 100;
+    return value === (r.batchPaymentAED || 0) ? r : { ...r, batchPaymentAED: value };
+  });
+}
+
+export function buildAccount(key: string, input: DatabaseRowType[], batchPayments: ShipmentPayment[] = knownBatchPayments): CustomerAccount {
+  // Batch money is placed below from the payments themselves, never from item shares.
+  const source = input.map(withoutBatchMoney);
   const records = source.some(isAccountsRelevant) ? source.filter(r => fulfilmentStage(r.status) !== 'excluded') : [];
   const groups = new Map<string, AccountBatch>();
   for (const r of records) {
     const identity = accountBatchIdentity(r);
     let group = groups.get(identity.key);
     if (!group) {
-      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0 };
+      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0, paymentLines: [], overpaid: 0 };
       groups.set(identity.key, group);
     }
     group.records.push(r);
@@ -127,22 +221,43 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
   for (const batch of batches) {
     const feeRow = shippingFeeRow(batch.records);
     batch.shipping = feeRow && !(batch.key === 'pending:waiting' && hasReady) ? calcShippingFee(feeRow) : 0;
-    const unpaidWithoutShipping = batch.records.map(r => ({ ...r, shipmentPaymentAED: 0, freeSf: 'TRUE', downpayment: '', amountReceived: '',
+    const unpaidWithoutShipping = batch.records.map(r => ({ ...r, shipmentPaymentAED: 0, batchPaymentAED: 0, freeSf: 'TRUE', downpayment: '', amountReceived: '',
       la1MonthPayment: '', la2MonthPayment: '', la3MonthPayment: '', la4MonthPayment: '' }));
     batch.charges = cents(calcGroupBalance(unpaidWithoutShipping) + batch.shipping);
     totalCharges = cents(totalCharges + batch.charges);
     batch.paid = cents(batch.records.reduce((total, r) => total + calcTotalPaid(r), 0));
-    const remaining = cents(batch.charges - batch.paid);
-    batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, remaining)));
-    cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
-    batch.creditUsed = cents(Math.min(credit, Math.max(0, remaining - batch.cancelledCreditUsed)));
-    batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
-    batch.calculatedCredit = cents(Math.max(0, -remaining));
+  }
+  const placed = placeBatchPayments(source, batches.map(b => ({ key: b.key, records: b.records, need: cents(b.charges - b.paid) })), key, batchPayments);
+  for (const batch of batches) {
+    batch.paymentLines = placed.get(batch.key) || [];
+    const batchMoney = cents(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0));
+    batch.paid = cents(batch.paid + batchMoney);
+    if (batchMoney > 0) {
+      // Batch payments: store credit from earlier batches is used first, then
+      // the payments, so anything paid above the rest shows as overpaid.
+      const beforePayments = cents(batch.charges - (batch.paid - batchMoney));
+      batch.creditUsed = cents(Math.min(credit, Math.max(0, beforePayments)));
+      const left = cents(beforePayments - batch.creditUsed - batchMoney);
+      batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, left)));
+      cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
+      batch.due = cents(Math.max(0, left - batch.cancelledCreditUsed));
+      batch.calculatedCredit = cents(Math.max(0, -left));
+    } else {
+      const remaining = cents(batch.charges - batch.paid);
+      batch.cancelledCreditUsed = cents(Math.min(cancelledPool, Math.max(0, remaining)));
+      cancelledPool = cents(cancelledPool - batch.cancelledCreditUsed);
+      batch.creditUsed = cents(Math.min(credit, Math.max(0, remaining - batch.cancelledCreditUsed)));
+      batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
+      batch.calculatedCredit = cents(Math.max(0, -remaining));
+    }
     const prefix = creditOverridePrefix(key, batch.key);
     const saved = batch.records.find(r => r.storeCreditOverride?.startsWith(prefix))?.storeCreditOverride;
     const override = saved?.slice(prefix.length);
     if (override && /^\d+$/.test(override) && Number(override) <= 100000000) batch.creditOverride = Number(override);
-    batch.creditAdded = batch.creditOverride ?? batch.calculatedCredit;
+    // Money paid on the whole batch stays with it: above its charges it shows as
+    // overpaid and only becomes store credit when staff move it (Edit store credit).
+    batch.creditAdded = batch.creditOverride ?? (batchMoney > 0 ? 0 : batch.calculatedCredit);
+    batch.overpaid = batchMoney > 0 ? cents(Math.max(0, batch.calculatedCredit - batch.creditAdded)) : 0;
     // Credit typed in by hand above what the payments give was usually staff
     // moving cancelled-item money themselves. Count that money once only.
     const manualExtra = cents(Math.max(0, batch.creditAdded - batch.calculatedCredit));
@@ -154,6 +269,7 @@ export function buildAccount(key: string, source: DatabaseRowType[]): CustomerAc
     excludedPayments, cancelledCredit,
     paid: cents(batches.reduce((s, b) => s + b.paid, 0) + cancelledCredit), charges: totalCharges,
     due: cents(batches.reduce((s, b) => s + b.due, 0)), credit: cents(credit + cancelledPool),
+    overpaid: cents(batches.reduce((s, b) => s + b.overpaid, 0)),
     verification: records.some(r => /payment for verification/i.test(r.status || '')),
   };
 }
@@ -163,7 +279,7 @@ export function pendingBatchLabel(batch: Pick<AccountBatch, 'key'>): string {
   return batch.key === 'pending' ? 'Ready to ship / next shipment' : 'Not ready yet (unshipped)';
 }
 
-export function buildAccounts(records: DatabaseRowType[]): CustomerAccount[] {
-  return [...groupAccounts(records)].map(([key, rows]) => buildAccount(key, rows))
+export function buildAccounts(records: DatabaseRowType[], batchPayments: ShipmentPayment[] = knownBatchPayments): CustomerAccount[] {
+  return [...groupAccounts(records)].map(([key, rows]) => buildAccount(key, rows, batchPayments))
     .filter(a => a.records.length > 0 || a.excludedPayments.length > 0);
 }

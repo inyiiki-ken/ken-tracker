@@ -1,6 +1,8 @@
 export type DatabaseRowType = {
   /** Read-only allocation from the separate shipment payment ledger, in AED. Never a sheet column. */
   shipmentPaymentAED?: number;
+  /** Read-only: this item's part of payments recorded on its whole batch (filled item by item from the batch's current items). Never a sheet column. */
+  batchPaymentAED?: number;
   storeCreditOverride?: string;
   /** Reminder snoozed by Dispatch: "YYYY-MM-DD|status|note" (hidden through that day while the status is unchanged). */
   reminderSnooze?: string;
