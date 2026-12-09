@@ -54,6 +54,8 @@ import type { LucideIcon } from 'lucide-react';
 import { autoStageDates, fulfilmentStage } from '@/lib/fulfilment';
 import { shipmentIdentityFor } from '@/lib/calculations';
 import { liverKey } from '@/lib/pulloutRequests';
+import { useLiveSync } from '@/lib/useLiveSync';
+import { APP_VERSION } from '@/lib/appVersion';
 type TabKey = 'admin' | 'dispatch' | 'accounts' | 'bossing' | 'liver' | 'purchasing' | 'invoicing' | 'livesellers' | 'settings' | 'godmode';
 
 /** The tab a user lands on: the first of these they can see. */
@@ -83,6 +85,11 @@ function clearedCancelReason(before: Partial<DatabaseRowType> | undefined, field
   if (!String(before?.cancelReason ?? '').trim()) return {};
   const wasOut = fulfilmentStage(before?.status) === 'excluded';
   return wasOut && fulfilmentStage(fields.status) !== 'excluded' ? { cancelReason: '' } : {};
+}
+
+/** Running inside the installed Ken Tracker (Electron), not a browser. */
+function isDesktopApp(): boolean {
+  return typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent);
 }
 
 function AppContent() {
@@ -147,6 +154,21 @@ function AppContent() {
   // customer's labels/visibility.
   const [tabConfigVersion, setTabConfigVersion] = useState(0);
 
+  // Records as the server sent them -> screen state (first load, Refresh, live sync).
+  const applyRecordsResult = useCallback((recordsRes: Awaited<ReturnType<typeof getRecords>>) => {
+    const loaded = recordsRes.records as DatabaseRowType[];
+    setKnownBatchPayments(recordsRes.batchPayments);
+    setBatchPayments((recordsRes.batchPayments || []).filter(isBatchPayment));
+    setRecords(loaded);
+    setRecordsReadAt(Date.parse(recordsRes.readAt) || Date.now());
+    setKnownStatuses(loaded);
+    setKnownOptions(loaded);
+    setDiscoveredOptions(loaded);
+  }, []);
+  // Saves still going out from this device: live sync waits for them, so it
+  // never shows the value from before a save that hasn't landed yet.
+  const savingCount = useRef(0);
+
   const fetchData = useCallback(async (quiet?: unknown) => {
     if (!user) return;
     // quiet === true: refresh data in the background without the loading screen.
@@ -168,14 +190,7 @@ function AppContent() {
         getCustomToggles({}).catch(() => ({ config: '' })),
       ]);
       if (recordsRes) {
-        const loaded = recordsRes.records as DatabaseRowType[];
-        setKnownBatchPayments(recordsRes.batchPayments);
-        setBatchPayments((recordsRes.batchPayments || []).filter(isBatchPayment));
-        setRecords(loaded);
-        setRecordsReadAt(Date.parse(recordsRes.readAt) || Date.now());
-        setKnownStatuses(loaded);
-        setKnownOptions(loaded);
-        setDiscoveredOptions(loaded);
+        applyRecordsResult(recordsRes);
       } else {
         // Server error text is hidden in production builds, so say it here.
         toast.error("Couldn't load your account. Tap Refresh to try again.");
@@ -201,9 +216,22 @@ function AppContent() {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, applyRecordsResult]);
 
   useEffect(() => { if (user) fetchData(); }, [user, fetchData]);
+
+  // Changes made on another PC or phone show up here by themselves.
+  const reloadRecordsOnly = useCallback(async () => {
+    const res = await getRecords({ tailOnly: false });
+    applyRecordsResult(res);
+  }, [applyRecordsResult]);
+  const reloadEverything = useCallback(() => fetchData(true), [fetchData]);
+  const liveSync = useLiveSync({
+    enabled: !!user && !loading,
+    reloadData: reloadRecordsOnly,
+    reloadAll: reloadEverything,
+    isSaving: () => savingCount.current > 0,
+  });
 
   // Resolve developer / tenant context (God Mode). Safe no-op in single-tenant mode.
   // devReady flips true once the probe finishes (success OR failure) so the UI
@@ -257,6 +285,7 @@ function AppContent() {
       ? trimAudit([...String(before?.auditTrail ?? '').split('\n').filter(Boolean), `${new Date().toISOString()} | ${user?.email || 'unknown'} | Updated: ${Object.keys(fields).join(', ')}`], 20).join('\n')
       : undefined;
     setRecords(prev => prev.map(r => r.id === rowId ? { ...r, ...fields, ...(localAudit ? { auditTrail: localAudit } : {}) } : r));
+    savingCount.current++;
     try {
       // Read from the ref so this callback keeps a STABLE identity — otherwise
       // every edit re-renders every memoized card.
@@ -269,6 +298,8 @@ function AppContent() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Update failed');
       fetchData(true);
+    } finally {
+      savingCount.current--;
     }
   }, [fetchData, user?.email]);
 
@@ -289,6 +320,7 @@ function AppContent() {
     });
     const byId = new Map(updates.map(u => [u.rowId, u.fields]));
     setRecords(prev => prev.map(r => (byId.has(r.id) ? { ...r, ...byId.get(r.id)! } : r)));
+    savingCount.current++;
     try {
       // Attach each row's stable key so the write can't land on the wrong row
       // if the sheet was sorted/edited since these records were loaded.
@@ -315,6 +347,8 @@ function AppContent() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Bulk update failed');
       fetchData(true);
+    } finally {
+      savingCount.current--;
     }
   }, [fetchData, user?.email]);
 
@@ -530,14 +564,46 @@ function AppContent() {
         )}
       </div>
 
+      {/* This device is behind: tell them how to catch up. */}
+      {(liveSync.reloadForUpdate || liveSync.newerVersion) && (
+        <div className="kt-update-banner flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-amber-500/40 bg-amber-500/20 text-foreground">
+          <span className="text-[11px] font-medium">
+            {liveSync.reloadForUpdate
+              ? `A newer version of the app is ready. This screen is still on v${APP_VERSION}.`
+              : isDesktopApp()
+                ? `This computer is on v${APP_VERSION}, another device is on v${liveSync.newerVersion}. Close Ken Tracker and open it again to update.`
+                : `This device is on v${APP_VERSION}, another device is on v${liveSync.newerVersion}. Reload to update.`}
+          </span>
+          {(liveSync.reloadForUpdate || !isDesktopApp()) && (
+            <button onClick={() => window.location.reload()} className="text-[10px] font-cinzel uppercase tracking-widest rounded border border-amber-500/60 bg-amber-500/25 px-2 py-0.5 hover:bg-amber-500/20">
+              Reload now
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Record count */}
-      <div className="kt-statusbar flex items-center justify-between px-3 py-1 border-b border-border bg-muted/50">
-        <span className="text-[10px] font-medium text-muted-foreground">
-          {liverOnly ? `${records.length.toLocaleString()} of your items` : `${records.length.toLocaleString()} records loaded`}
-        </span>
-        <button onClick={() => fetchData(true)} className="text-[10px] font-cinzel uppercase tracking-widest hover:underline text-primary">
-          Refresh
-        </button>
+      <div className="kt-statusbar flex items-center justify-between gap-2 px-3 py-1 border-b border-border bg-muted/50">
+        <div className="flex items-center gap-2 min-w-0 text-[10px] font-medium text-muted-foreground">
+          <span className="truncate">
+            {liverOnly ? `${records.length.toLocaleString()} of your items` : `${records.length.toLocaleString()} records`}
+          </span>
+          <span className="inline-flex items-center gap-1 shrink-0" title="Changes from your other PCs and phones show up here by themselves, about every 30 seconds.">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Live{liveSync.lastSyncedAt ? ` · ${new Date(liveSync.lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          {liveSync.pending && (
+            <button onClick={liveSync.syncNow} className="text-[10px] font-medium rounded-full bg-primary/15 text-primary px-2 py-0.5 hover:bg-primary/25" title="Waiting until you finish what you're doing">
+              <span className="hidden sm:inline">New changes · </span>Update now
+            </button>
+          )}
+          <span className="text-[10px] text-muted-foreground" title="App version on this device">v{APP_VERSION}</span>
+          <button onClick={() => fetchData(true)} className="text-[10px] font-cinzel uppercase tracking-widest hover:underline text-primary">
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Tab Content */}
