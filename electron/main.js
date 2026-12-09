@@ -262,8 +262,8 @@ function setupAutoUpdate(win) {
       if (choice === 0) { try { autoUpdater.quitAndInstall(); } catch (e) { logUpd(`install failed: ${e}`); } }
     });
     autoUpdater.checkForUpdatesAndNotify();
-    // Re-check every 6 hours for apps left open a long time.
-    setInterval(() => { try { autoUpdater.checkForUpdates(); } catch {} }, 6 * 60 * 60 * 1000);
+    // Re-check every 30 minutes for apps left open a long time.
+    setInterval(() => { try { autoUpdater.checkForUpdates(); } catch {} }, 30 * 60 * 1000);
   } catch (e) {
     logUpd(`setup failed: ${e}`);
   }

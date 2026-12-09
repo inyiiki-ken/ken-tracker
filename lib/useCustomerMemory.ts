@@ -6,6 +6,7 @@ import { getCustomerMemory, getResellerConfig } from "@/lib/api";
 import { buildCustomerMemory, type CustomerMemory, type StoredCustomer } from "@/lib/customerMemory";
 import { knownResellers, parseResellerConfig, resellerKey, type ResellerConfig } from "@/lib/resellers";
 import { customerKey } from "@/lib/customerId";
+import { DATA_CHANGED_EVENT } from "@/lib/useLiveSync";
 
 /**
  * Customer Memory for a screen that is open: read fresh from the active
@@ -29,6 +30,12 @@ export function useCustomerMemory(records: DatabaseRowType[]) {
   }, []);
 
   useEffect(() => { void reload(); }, [reload]);
+  // Another PC or phone saved something: pick up its customer edits too.
+  useEffect(() => {
+    const on = () => { void reload(); };
+    window.addEventListener(DATA_CHANGED_EVENT, on);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, on);
+  }, [reload]);
 
   const memory: CustomerMemory = useMemo(() => {
     const mem = buildCustomerMemory(records, stored);

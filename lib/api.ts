@@ -5,6 +5,8 @@
  * server actions under those same names so nothing else in the ported UI
  * code needs to change.
  */
+export { getSyncStatus } from './google-sheets/sync';
+export type { SyncStatus } from './google-sheets/sync';
 export { getShipmentPayments, addShipmentPayment } from './google-sheets/shipmentPayments';
 export {
   getRecords,

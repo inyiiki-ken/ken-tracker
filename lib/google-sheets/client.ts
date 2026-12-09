@@ -2,6 +2,7 @@ import "server-only";
 import { JWT } from "google-auth-library";
 import { GoogleSpreadsheet, GoogleSpreadsheetWorksheet } from "google-spreadsheet";
 import { SHEET_ID, SHEET_TABS } from "./sheet-config";
+import { trackSheetWrites } from "./syncStamp";
 
 /**
  * Server-only Google Sheets client. Never import this from a "use client"
@@ -50,6 +51,7 @@ export async function getSpreadsheet(): Promise<GoogleSpreadsheet> {
 
   const sheetId = process.env.GOOGLE_SHEET_ID || SHEET_ID;
   const doc = new GoogleSpreadsheet(sheetId, getAuth());
+  trackSheetWrites(doc);
   await doc.loadInfo();
   cachedDoc = doc;
   return doc;
@@ -83,9 +85,27 @@ export async function getSpreadsheetById(sheetId: string): Promise<GoogleSpreads
   }
 
   const doc = new GoogleSpreadsheet(id, getAuth());
+  trackSheetWrites(doc);
   await doc.loadInfo();
   docCacheById.set(id, { doc, at: Date.now() });
   return doc;
+}
+
+/**
+ * The sheet's client WITHOUT the 30 s tab-list refresh, for the sync check
+ * (it reads one small range by name, so it needs no tab info). Keeps that
+ * check to a single Google read.
+ */
+export async function getSpreadsheetForSync(sheetId: string): Promise<GoogleSpreadsheet> {
+  const cached = docCacheById.get(sheetId.trim());
+  if (cached) return cached.doc;
+  return getSpreadsheetById(sheetId);
+}
+
+/** Another device changed the sheet: re-read the tab list/sizes on next use. */
+export function markSheetInfoStale(sheetId: string): void {
+  const c = docCacheById.get(sheetId.trim());
+  if (c) c.at = 0;
 }
 
 /** Force a fresh tab list (e.g. after "sheet already exists"). */
