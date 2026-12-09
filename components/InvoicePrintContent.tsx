@@ -1,6 +1,7 @@
 "use client";
 
 import { DatabaseRowType } from '@/types';
+import { isTabbyCovered } from '@/lib/accountsLedger';
 import { roundPrice, calcItemPriceAED, tabbyMultiplier, calcShippingFee, isPcItem, getQty, clientRateAED, isFreeSf, isPromoSf, calcTotalPaid, getEffectiveCurrency, getPaymentCurrency, calcGroupBalance, groupShippingFee, isPickUpPayment } from '@/lib/calculations';
 import { getUsdToAed, getCcSurchargeRate } from '@/lib/pricingConfig';
 import { getRatesForDate } from '@/lib/ratesStore';
@@ -303,6 +304,8 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
   const isStoreCredit = displayedPaid > 0 && balanceDue < 0;
   const paidOrCredited = displayedPaid + creditApplied;
   const isLayaway = records.every(r => r.status === 'Layaway');
+  // Tabby approved the order (it left Pending for Tabby): its items count as paid.
+  const tabbyApproved = records.some(isTabbyCovered);
   const isTabbyTamara = records.every(r => {
     const mop = (r.modeOfPayment || '').toLowerCase().trim();
     return mop === 'tabby' || mop === 'tamara';
@@ -514,7 +517,13 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
                 <div style={{ fontWeight: 900, fontSize: 14, lineHeight: 1.2, textAlign: 'center' }}>
                   CUSTOMER'S INVOICE<br />COPY
                 </div>
-                {mopLabel && (
+                {tabbyApproved ? (
+                  <div style={{ marginTop: '10px', textAlign: 'center' }}>
+                    <div style={{ display: 'inline-block', border: '2.5px solid #15803d', borderRadius: '4px', color: '#15803d', padding: '4px 12px', fontWeight: 900, fontSize: '13px', letterSpacing: '2px', transform: 'rotate(-6deg)', transformOrigin: 'center' }}>
+                      TABBY APPROVED
+                    </div>
+                  </div>
+                ) : mopLabel && (
                   <div style={{ marginTop: '8px', textAlign: 'center' }}>
                     <div style={{ display: 'inline-block', border: '1.5px solid red', color: 'red', padding: '2px 8px', fontWeight: 900, fontSize: '10px', letterSpacing: '1px', textTransform: 'uppercase' }}>
                       {mopLabel}

@@ -13,6 +13,12 @@ export interface CardMoney {
   due: number;
   /** Paid above the total (not store credit yet). */
   overpaid: number;
+  /** Item money Tabby paid (counted in paid; shipping not included). */
+  tabby: number;
+  /** Shipping of the parcel(s). */
+  shipping: number;
+  /** Only the shipping fee is left (Tabby paid the items): the courier collects the SF. */
+  sfOnly: boolean;
   /** Collected by the courier on delivery (COD items). */
   cod: boolean;
   /** The parcel also holds items that sit on another card / box. */
@@ -41,6 +47,9 @@ export function cardMoneyLookup(records: DatabaseRowType[]): (items: DatabaseRow
       credit: sum(b => b.creditUsed + b.cancelledCreditUsed),
       due: sum(b => b.due),
       overpaid: sum(b => b.overpaid),
+      tabby: sum(b => b.tabbyAuto),
+      shipping: sum(b => b.shipping),
+      sfOnly: sum(b => b.tabbyAuto) > 0 && sum(b => b.due) > 0.005 && sum(b => b.due) <= sum(b => b.shipping) + 0.005,
       cod: items.some(r => /\bcod\b/i.test(r.modeOfPayment || '')),
       partial: batches.some(b => b.records.some(r => !ids.has(r.id))),
     };
