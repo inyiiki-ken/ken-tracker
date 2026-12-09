@@ -4,7 +4,7 @@ import type { DatabaseRowType } from "@/types";
 import { getAppConfig, type StatusDeadline } from "@/lib/appConfig";
 import { parseDateRobust, customerKey, businessDay } from "@/lib/calculations";
 import { lineDate, newestPurchaseByCustomer } from "@/lib/purchaseDates";
-import { fulfilmentStage } from "@/lib/fulfilment";
+import { boxFromStatus, fulfilmentStage, isStillWithAdmin, orderBox, type OrderBox } from "@/lib/fulfilment";
 
 /**
  * Status deadlines ("an item may stay For COD for 3 days, Reseller for 3 weeks").
@@ -76,7 +76,6 @@ export function getReminderRules(): ReminderRule[] {
  *   1. the latest change-history line that touched "status";
  *   2. else when the row was created/imported (its first dated line);
  *   3. else the live date.
- * Never earlier than the day the deadlines were switched on.
  */
 export function statusSince(r: DatabaseRowType): Date | null {
   const lines = String(r.auditTrail ?? "").split("\n");
@@ -88,11 +87,9 @@ export function statusSince(r: DatabaseRowType): Date | null {
     for (const l of lines) { const d = lineDate(l); if (d) { found = d; break; } }
   }
   if (!found) found = parseDateRobust(r.dateOfLive);
-  const start = getAppConfig().deadlinesStartedAt;
-  if (start) {
-    const s = new Date(start);
-    if (!Number.isNaN(s.getTime()) && (!found || found < s)) return s;
-  }
+  // Old items count from their real date too (ken, 2026-12-09): a For Pick Up
+  // item waiting since November is overdue now, not 3 days after the
+  // deadlines were switched on.
   return found;
 }
 
@@ -101,9 +98,46 @@ export function hoursInStatus(r: DatabaseRowType, now = Date.now()): number {
   return d ? Math.max(0, Math.floor((now - d.getTime()) / 3_600_000)) : 0;
 }
 
+/**
+ * A status name compared loosely: case, spacing, punctuation and word order
+ * don't matter, and "Pick up" = "Pickup", "Pull out" = "Pullout". So
+ * "For Shipment International" matches a deadline set on "For International Shipment".
+ */
+export function statusWords(status: string): string {
+  return status.toLowerCase()
+    .replace(/\bpick\s*-?\s*up\b/g, "pickup")
+    .replace(/\bpull\s*-?\s*out\b/g, "pullout")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim().split(" ").filter(Boolean).sort().join(" ");
+}
+
 function matches(rule: ReminderRule, status: string): boolean {
-  const s = status.trim().toLowerCase();
-  return s === rule.status.toLowerCase() || (rule.aliases ?? []).some((a) => a.toLowerCase() === s);
+  const s = statusWords(status);
+  if (!s) return false;
+  return s === statusWords(rule.status) || (rule.aliases ?? []).some((a) => statusWords(a) === s);
+}
+
+/** Boxes where items wait to go out: a deadline named after one covers the whole box. */
+const WAITING_BOXES: OrderBox[] = ["outsource", "intl", "cod", "pickup", "reseller"];
+
+/**
+ * A deadline named after a box ("For Pick Up") also covers items sitting in that
+ * box under a general status, e.g. "For Pullout" paid by pick-up, exactly as the
+ * Dispatch work queue shows them.
+ */
+function matchesBox(rule: ReminderRule, r: DatabaseRowType): boolean {
+  const ruleBox = boxFromStatus(rule.status);
+  if (!ruleBox || !WAITING_BOXES.includes(ruleBox) || fulfilmentStage(rule.status) === "dispatched") return false;
+  const status = String(r.status ?? "");
+  if (!status.trim() || isStillWithAdmin(status)) return false;
+  if (["excluded", "dispatched", "delivered"].includes(fulfilmentStage(status))) return false;
+  return orderBox(r) === ruleBox;
+}
+
+/** The deadline that applies to an item: its status by name first, else the box it sits in. */
+export function ruleFor(r: DatabaseRowType, rules: ReminderRule[]): ReminderRule | null {
+  const status = String(r.status ?? "");
+  return rules.find((x) => matches(x, status)) ?? rules.find((x) => matchesBox(x, r)) ?? null;
 }
 
 /**
@@ -164,7 +198,7 @@ export function dueInfo(r: DatabaseRowType, rule: ReminderRule, last?: Map<strin
  * status matches), or null when no rule applies. For "Due Oct 03" on rows.
  */
 export function dueFor(r: DatabaseRowType, rules: ReminderRule[], last?: Map<string, Date>): { due: Date; rule: ReminderRule } | null {
-  const rule = rules.find((x) => matches(x, String(r.status ?? "")));
+  const rule = ruleFor(r, rules);
   if (!rule) return null;
   const d = dueInfo(r, rule, last);
   return d ? { due: d.due, rule } : null;
@@ -204,11 +238,13 @@ export function isSnoozed(r: DatabaseRowType, today = businessDay(new Date().toI
 export function computeOverdue(records: DatabaseRowType[], rules = getReminderRules(), all: DatabaseRowType[] = records): OverdueSection[] {
   const now = Date.now();
   const last = lastPurchases(all);
+  // Each item under one deadline only (by name first, else its box).
+  const ruleOf = new Map<number, ReminderRule | null>(records.map((r) => [r.id, ruleFor(r, rules)]));
   return rules
     .map((rule) => {
       const info = new Map<number, DueInfo>();
       const items = records.filter((r) => {
-        if (!matches(rule, String(r.status ?? ""))) return false;
+        if (ruleOf.get(r.id) !== rule) return false;
         if (isSnoozed(r)) return false;
         const d = dueInfo(r, rule, last);
         if (!d || now < d.due.getTime()) return false;
