@@ -155,4 +155,13 @@ ok('statement lines: dated shared and batch payments, undated item payments apar
   setKnownBatchPayments([]);
 });
 
+ok('a shared payment changed to whole batch ignores its old shares', () => {
+  const rows = [item(1), item(2), item(3, { status: 'Cancelled' })];
+  const converted = { ...pay('c', 300, '2026-10-01', []), allocations: ['k1', 'k2', 'k3'].map(k => ({ rowKey: k, amountAED: 100, description: k })) };
+  const a = acct(attachShipmentPayments(rows, [converted]), [converted]);
+  assert.equal(a.cancelledCredit, 0);
+  assert.equal(a.batches[0].paid, 300);
+  assert.equal(a.batches[0].overpaid, 100);
+});
+
 console.log(n + ' batch payment checks passed.');

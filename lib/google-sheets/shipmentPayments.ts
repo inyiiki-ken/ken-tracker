@@ -184,6 +184,41 @@ export async function deleteShipmentPayment(input: { id: string; revision: numbe
   return result;
 }
 
+/** Turns a customer's older shared-per-item payments into whole-batch payments.
+ * The amounts, dates and notes stay; only how the money is counted changes. */
+export async function convertToBatchPayments(input: { ids: { id: string; revision: number }[] }): Promise<ShipmentPayment[]> {
+  const email = await requireRole(ROLES);
+  const run = async () => {
+    if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 200) throw new Error('Check the payment amount, date and selected items.');
+    const done: ShipmentPayment[] = [];
+    for (const ref of input.ids) {
+      const old = await currentPayment(ref.id, ref.revision);
+      if (old.mode === 'batch') { done.push(old); continue; }
+      const at = new Date().toISOString();
+      const payment: ShipmentPayment = { ...old, mode: 'batch', scope: 'shipment', revision: (old.revision ?? 0) + 1,
+        edits: [...(old.edits || []), { at, by: email || 'Staff', changes: ['Changed from shared per item to whole batch'] }] };
+      await writePayment(payment);
+      done.push(payment);
+    }
+    return done;
+  };
+  const result = chain.then(run, run);
+  chain = result.catch(() => undefined);
+  return result;
+}
+
+export async function tryConvertToBatchPayments(input: { ids: { id: string; revision: number }[] }): Promise<
+  { ok: true; payments: ShipmentPayment[] } | { ok: false; message: string }
+> {
+  try { return { ok: true, payments: await convertToBatchPayments(input) }; }
+  catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (EXPECTED_EDIT.test(message)) return { ok: false, message };
+    console.error('Shipment payment convert failed', error);
+    return { ok: false, message: 'The change could not be confirmed. Refresh to check whether it saved before trying again.' };
+  }
+}
+
 const EXPECTED_EDIT = /^(Check the payment|Payment not found|Payment changed|Payment was already deleted|Customer changed|Selected items changed|An item was selected twice|Could not identify every item|Too many item details|Invalid payment)/;
 
 export async function tryUpdateShipmentPayment(input: ShipmentPaymentUpdateInput): Promise<
