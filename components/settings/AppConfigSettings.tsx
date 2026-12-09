@@ -203,7 +203,9 @@ export default function AppConfigSettings() {
         <Label className="text-xs text-primary font-semibold">Status deadlines (reminders)</Label>
         <p className="text-[11px] text-muted-foreground mb-2">
           If an item stays in a status longer than this, it shows in Reminders (Dispatch tab and the liver&apos;s own My Sales tab)
-          and in the Pullout Report under &quot;Needs to be cancelled&quot;. Counted from the day the status was set.
+          and in the Pullout Report under &quot;Needs to be cancelled&quot;. Counted from the day the status was set (older items from their order date).
+          Names match loosely (&quot;For Shipment International&quot; = &quot;For International Shipment&quot;), and a deadline named after a box
+          (For COD, For Pick Up, For International Shipment, Reseller) covers every item in that box, e.g. &quot;For Pullout&quot; items paid by pick-up.
           Leave empty to keep the built-in reminders (For Pullout after 1 day, Dispatched after 2 days).
         </p>
         <datalist id="dl-deadline-status">

@@ -39,3 +39,26 @@ assert.equal(isSnoozed(item(1, { status: 'For Pullout', reminderSnooze: snoozeVa
 assert.deepEqual(parseSnooze(snoozeValue('2026-11-21', 'For COD', 'call | back\nlater')), { until: '2026-11-21', status: 'For COD', note: 'call back later' });
 assert.equal(parseSnooze(''), null);
 console.log('Reminder snooze checks passed.');
+
+// Crown-style deadlines, switched on yesterday.
+const { setAppConfig, DEFAULT_APP_CONFIG } = require('../lib/appConfig.ts');
+setAppConfig({ ...DEFAULT_APP_CONFIG,
+  statusDeadlines: [{ status: 'For Pick Up', days: 3 }, { status: 'For International Shipment', days: 3 }, { status: 'Waiting for Details', days: 1 }],
+  deadlinesStartedAt: new Date(Date.now() - 86_400_000).toISOString() });
+const nov = new Date(Date.now() - 18 * 86_400_000).toISOString();
+const waiting = (id, status, extra = {}) => ({ id, minerName: 'C' + id, status, dateOfLive: nov.slice(0, 10), auditTrail: `${nov} | x | Updated: status`, ...extra });
+const sections = (rows) => Object.fromEntries(computeOverdue(rows).map((s) => [s.rule.status, s.items.map((r) => r.id)]));
+// Old items count from their real status date, not from when deadlines were switched on.
+assert.deepEqual(sections([waiting(1, 'For Pick Up')]), { 'For Pick Up': [1] });
+// Loose names: case, spacing, word order, "Pickup".
+assert.deepEqual(sections([waiting(2, 'for pickup'), waiting(3, 'For Shipment International')]), { 'For Pick Up': [2], 'For International Shipment': [3] });
+// "For Pullout" paid by pick-up sits in the For Pick Up box, so that deadline covers it.
+assert.deepEqual(sections([waiting(4, 'For Pullout', { modeOfPayment: 'Pick up' })]), { 'For Pick Up': [4] });
+// Not yet past 3 days: not shown. Admin statuses and shipped items aren't caught by a box deadline.
+const recent = new Date(Date.now() - 1 * 86_400_000).toISOString();
+assert.deepEqual(sections([
+  waiting(5, 'For Pick Up', { auditTrail: `${recent} | x | Updated: status`, dateOfLive: recent.slice(0, 10) }),
+  waiting(6, 'Waiting for Downpayment', { modeOfPayment: 'Pick up' }),
+  waiting(7, 'Picked Up', { modeOfPayment: 'Pick up' }),
+]), {});
+console.log('Reminder deadline checks passed.');
