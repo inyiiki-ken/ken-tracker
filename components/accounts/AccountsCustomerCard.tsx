@@ -14,7 +14,7 @@ import { pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
 import AddShipmentPaymentDialog from './AddShipmentPaymentDialog';
 import EditShipmentPaymentDialog from './EditShipmentPaymentDialog';
 import { Input } from '@/components/ui/input';
-import { setCancelledPaymentRefunded, setShipmentStoreCredit } from '@/lib/google-sheets/shipmentPayments';
+import { setCancelledPaymentRefunded, setShipmentStoreCredit, tryConvertToBatchPayments } from '@/lib/google-sheets/shipmentPayments';
 import { isPaymentRefunded } from '@/lib/accountsLedger';
 
 export const accountMoney = (n: number) => `AED ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -48,6 +48,17 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
   const rowKeys = new Set(records.concat(account.excludedPayments).map(r => r.rowKey).filter(Boolean));
   const history = payments.filter(p => p.allocations.some(a => rowKeys.has(a.rowKey)));
   const activeCount = history.filter(p => !p.deletedAt).length;
+  const sharedOld = history.filter(p => !p.deletedAt && p.mode !== 'batch');
+  const [converting, setConverting] = useState(false);
+  const [convertError, setConvertError] = useState('');
+  async function convertShared() {
+    setConverting(true); setConvertError('');
+    try {
+      const result = await tryConvertToBatchPayments({ ids: sharedOld.map(p => ({ id: p.id, revision: p.revision ?? 0 })) });
+      if (result.ok) onPaymentClose(); else setConvertError(result.message);
+    } catch { setConvertError('The connection was interrupted. Refresh to check whether it saved.'); }
+    finally { setConverting(false); }
+  }
   async function saveCredit(batch: AccountBatch, amount: number | null) {
     setCreditSaving(true);
     setCreditError('');
@@ -107,6 +118,11 @@ export default function AccountsCustomerCard({ account, onUpdate, payments, paym
           {creditError && <p role="alert" className="basis-full text-xs text-destructive">{creditError}</p>}
         </form>}
       </div>)}
+      {sharedOld.length > 0 && <div className="rounded-lg border border-warning/40 p-3 text-xs space-y-2">
+        <p>{sharedOld.length} payment{sharedOld.length > 1 ? 's are' : ' is'} still shared per item. As whole-batch payments they stay with the batch when items are cancelled or added, and show with their dates on the statement.</p>
+        <Button size="sm" disabled={!paymentsReady || converting} onClick={() => void convertShared()}>{converting ? 'Changing…' : `Change ${sharedOld.length > 1 ? 'all ' + sharedOld.length : 'it'} to whole batch`}</Button>
+        {convertError && <p role="alert" className="text-destructive">{convertError}</p>}
+      </div>}
       <details className="rounded-lg border border-border p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Shipment payment history ({activeCount}{history.length > activeCount ? ` · ${history.length - activeCount} deleted` : ''})</summary>
         <p className="text-xs text-muted-foreground my-2">New shipment payments appear here. Tap Edit to fix a wrong amount, method, date, note or items, or to delete a payment. Older item downpayments remain in the item details and are included in the totals.</p>

@@ -346,7 +346,8 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
   const watermarkText = WATERMARK_TEXT;
 
   const netAdjustments = accountBatch ? Math.round((accountBatch.charges - accountBatch.shipping - subtotal - ccFee) * 100) / 100 : 0;
-  const summaryRows: { label: string; value: string; red?: boolean; green?: boolean }[] = accountBatch ? [
+  const hasPaymentList = !!accountBatch?.statementLines?.length;
+  const summaryRows: { label: string; value: string; red?: boolean; green?: boolean; note?: string }[] = accountBatch ? [
     { label: 'TOTAL GRAMS', value: totalGrams > 0 ? totalGrams.toFixed(2) : '-' },
     { label: 'SUBTOTAL', value: fmtAmt(subtotal) },
     { label: accountBatch.pending ? 'ESTIMATED SHIPPING' : 'SHIPPING', value: fmtAmt(accountBatch.shipping) },
@@ -354,15 +355,19 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
     ...(netAdjustments !== 0 ? [{ label: netAdjustments < 0 ? 'NET DISCOUNTS' : 'NET ADDITIONAL CHARGES', value: `${netAdjustments < 0 ? '- ' : ''}${fmtAmt(Math.abs(netAdjustments))}` }] : []),
     { label: 'TOTAL INVOICE AMOUNT', value: fmtAmt(accountBatch.charges) },
     // Store credit is used before the payments, so it is listed first.
-    ...(accountBatch.paymentLines?.length && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
-    // Each payment made on the whole batch, with its date.
-    ...(accountBatch.paymentLines ?? []).map(l => ({
+    ...(hasPaymentList && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
+    // Payments typed on the items themselves have no date of their own.
+    ...(hasPaymentList && (accountBatch.itemPaid ?? 0) >= 0.01 ? [{ label: 'PAID ON ITEMS (DOWNPAYMENTS)', value: `- ${fmtAmt(accountBatch.itemPaid)}` }] : []),
+    ...(hasPaymentList && (accountBatch.cancelledCreditUsed ?? 0) > 0 ? [{ label: 'PAID ON CANCELLED ITEMS', value: `- ${fmtAmt(accountBatch.cancelledCreditUsed)}` }] : []),
+    // Each payment with its date, method and note.
+    ...(accountBatch.statementLines ?? []).map(l => ({
       label: `PAID ${new Date(l.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}${l.method ? ` · ${l.method.toUpperCase()}` : ''}`,
       value: `- ${fmtAmt(l.amountAED)}`,
+      note: l.reference?.trim() || undefined,
     })),
     ...(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0) > 0 ? [{ label: 'TOTAL PAID', value: `- ${fmtAmt(accountBatch.paid + (accountBatch.cancelledCreditUsed ?? 0))}`, red: true }] : []),
     ...((accountBatch.overpaid ?? 0) > 0 ? [{ label: 'OVERPAID', value: fmtAmt(accountBatch.overpaid), green: true }] : []),
-    ...(!accountBatch.paymentLines?.length && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
+    ...(!hasPaymentList && accountBatch.creditUsed > 0 ? [{ label: 'STORE CREDIT APPLIED', value: `- ${fmtAmt(accountBatch.creditUsed)}`, green: true }] : []),
     ...(accountBatch.creditOverride !== undefined && accountBatch.creditOverride !== accountBatch.calculatedCredit
       ? [{ label: 'STORE CREDIT ADJUSTMENT', value: fmtAmt(accountBatch.creditOverride - (accountBatch.calculatedCredit ?? 0)) }] : []),
     ...(accountBatch.creditAdded > 0 ? [{ label: 'STORE CREDIT CARRIED FORWARD', value: fmtAmt(accountBatch.creditAdded), green: true }] : []),
@@ -527,7 +532,7 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
               <td style={{ padding: 0, verticalAlign: 'top', border: '1px solid #999' }}>
                 {summaryRows.map((row, i) => (
                   <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: row.green ? 'rgba(220, 252, 231, 0.9)' : row.red ? 'rgba(255, 240, 240, 0.9)' : (i % 2 === 0 ? 'rgba(224, 224, 224, 0.9)' : 'rgba(245, 245, 245, 0.9)'), padding: '8px 12px', borderBottom: '1px solid #ccc' }}>
-                    <span style={{ fontWeight: 700, fontSize: 16, color: row.green ? '#166534' : row.red ? '#cc0000' : '#111' }}>{row.label}</span>
+                    <span style={{ fontWeight: 700, fontSize: 16, color: row.green ? '#166534' : row.red ? '#cc0000' : '#111' }}>{row.label}{row.note && <span style={{ display: 'block', fontWeight: 400, fontStyle: 'italic', fontSize: 12, color: '#444' }}>Remarks: {row.note}</span>}</span>
                     <span style={{ fontSize: 16, fontWeight: (row.red || row.green) ? 700 : 400, color: row.green ? '#166534' : row.red ? '#cc0000' : '#111' }}>{row.value}</span>
                   </div>
                 ))}

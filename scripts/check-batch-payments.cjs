@@ -142,4 +142,26 @@ ok('Mai Mai example: 76 credit first, then 4 payments on Ready to ship, one item
   assert.equal(waiting.due, 7813);
 });
 
+ok('statement lines: dated shared and batch payments, undated item payments apart', () => {
+  const rows = [item(1, { downpayment: '30' }), item(2), item(3)];
+  const shared = { ...pay('s', 100, '2026-10-01', []), mode: undefined, reference: 'GCash ref 123',
+    allocations: [{ rowKey: 'k1', amountAED: 50, description: '' }, { rowKey: 'k2', amountAED: 50, description: '' }] };
+  const batch = pay('b', 40, '2026-11-02', ['k1', 'k2', 'k3']);
+  setKnownBatchPayments([shared, batch]);
+  const b = buildAccounts(attachShipmentPayments(rows, [shared]))[0].batches[0];
+  assert.deepEqual(b.statementLines.map(l => [l.date, l.amountAED, l.reference]), [['2026-10-01', 100, 'GCash ref 123'], ['2026-11-02', 40, '']]);
+  assert.equal(b.itemPaid, 30);
+  assert.equal(b.paid, 170);
+  setKnownBatchPayments([]);
+});
+
+ok('a shared payment changed to whole batch ignores its old shares', () => {
+  const rows = [item(1), item(2), item(3, { status: 'Cancelled' })];
+  const converted = { ...pay('c', 300, '2026-10-01', []), allocations: ['k1', 'k2', 'k3'].map(k => ({ rowKey: k, amountAED: 100, description: k })) };
+  const a = acct(attachShipmentPayments(rows, [converted]), [converted]);
+  assert.equal(a.cancelledCredit, 0);
+  assert.equal(a.batches[0].paid, 300);
+  assert.equal(a.batches[0].overpaid, 100);
+});
+
 console.log(n + ' batch payment checks passed.');
