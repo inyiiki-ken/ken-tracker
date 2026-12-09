@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { parsePaymentAmount, paymentAmountProblem } from '@/lib/paymentAmount';
 import { tryDeleteShipmentPayment, tryUpdateShipmentPayment } from '@/lib/google-sheets/shipmentPayments';
 import { paymentFingerprint, type ShipmentPayment } from '@/lib/shipmentPayments';
 import type { CustomerAccount } from '@/lib/accountsLedger';
@@ -38,7 +39,7 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
   const sameItems = rows.length === payment.allocations.length && rows.every(r => r.rowKey && allocated.has(r.rowKey));
   const isBatch = payment.mode === 'batch';
   const itemsChanged = !isBatch && (!sameItems || scope !== (wholeMatches ? payment.scope : 'items'));
-  const valid = /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0 && Number(amount) <= 100000000 && !!date && !!method.trim()
+  const valid = parsePaymentAmount(amount) !== null && !!date && !!method.trim()
     && (!itemsChanged || rows.length > 0);
 
   async function save() {
@@ -46,7 +47,7 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
     setSaving(true); setError('');
     try {
       const result = await tryUpdateShipmentPayment({
-        id: payment.id, revision: payment.revision ?? 0, amountAED: Number(amount), date, method, reference, scope,
+        id: payment.id, revision: payment.revision ?? 0, amountAED: parsePaymentAmount(amount)!, date, method, reference, scope,
         items: itemsChanged ? rows.map(r => ({ id: r.id, rowKey: r.rowKey || '', fingerprint: paymentFingerprint(r) })) : null,
       });
       if (result.ok) onSaved(result.payment); else setError(result.message);
@@ -90,6 +91,7 @@ export default function EditShipmentPaymentDialog({ account, payment, onClose, o
           <p className="text-xs text-muted-foreground">{itemsChanged ? `${rows.length} items will be covered.` : 'Items unchanged.'} The amount is shared evenly across the covered items.</p>
         </div>}
       </fieldset>
+      {!valid && !saving && <p className="text-xs text-warning">{paymentAmountProblem(amount) || (!date ? 'Pick the payment date.' : !method.trim() ? 'Pick the payment method.' : 'Pick at least one item.')}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {confirmDelete
         ? <div className="rounded-lg border border-destructive/50 p-3 space-y-2">

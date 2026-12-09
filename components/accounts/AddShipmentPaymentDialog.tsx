@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { parsePaymentAmount, paymentAmountProblem } from '@/lib/paymentAmount';
 import { tryAddShipmentPayment } from '@/lib/google-sheets/shipmentPayments';
 import { businessDay } from '@/lib/calculations';
 import { paymentFingerprint, type ShipmentPayment } from '@/lib/shipmentPayments';
@@ -21,13 +22,13 @@ export default function AddShipmentPaymentDialog({ account, batch, onClose, onSa
   const [error, setError] = useState('');
   // The payment belongs to the whole batch. The items are saved only to find the batch again later.
   const rows = batch.records;
-  const valid = /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0 && Number(amount) <= 100000000 && !!date && rows.length > 0 && !!method.trim();
+  const valid = parsePaymentAmount(amount) !== null && !!date && rows.length > 0 && !!method.trim();
   async function save() {
     if (!valid || saving) return;
     setSaving(true); setSubmitted(true); setError('');
     try {
       const result = await tryAddShipmentPayment({ id, mode: 'batch', accountKey: account.key, batchKey: batch.key, scope: 'shipment',
-        amountAED: Number(amount), date, method, reference,
+        amountAED: parsePaymentAmount(amount)!, date, method, reference,
         items: rows.map(r => ({ id: r.id, rowKey: r.rowKey || '', fingerprint: paymentFingerprint(r) })),
       });
       if (result.ok) onSaved(result.payment);
@@ -51,6 +52,7 @@ export default function AddShipmentPaymentDialog({ account, batch, onClose, onSa
         <label className="block text-sm">Reference / note (optional)<Input maxLength={500} value={reference} onChange={e => setReference(e.target.value)} placeholder="Bank reference or payment note" /></label>
       </fieldset>
       <p className="text-xs text-muted-foreground">Current batch remaining: AED {batch.due.toFixed(2)}. Anything paid above the batch total shows as overpaid on this batch; it becomes store credit only when you move it.</p>
+      {!valid && !saving && <p className="text-xs text-warning">{paymentAmountProblem(amount) || (!date ? 'Pick the payment date.' : !method.trim() ? 'Pick the payment method.' : 'Pick at least one item.')}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-2"><Button variant="outline" disabled={saving} onClick={onClose}>Close</Button><Button disabled={!valid || saving} onClick={save}>{saving ? 'Saving…' : submitted ? 'Retry same payment' : 'Save payment'}</Button></div>
     </DialogContent>
