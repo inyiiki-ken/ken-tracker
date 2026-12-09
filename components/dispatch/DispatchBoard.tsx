@@ -9,6 +9,7 @@ import { applySearch, groupByPageDateMiner, formatDate } from '@/lib/formatters'
 import CollapsibleGroup from '@/components/CollapsibleGroup';
 import TabHeader from '@/components/TabHeader';
 import DispatchClientCard from './DispatchClientCard';
+import { cardMoneyLookup } from '@/lib/cardMoney';
 import PulloutReport from './PulloutReport';
 import CancelReport from './CancelReport';
 import PulloutRequestsPanel from './PulloutRequestsPanel';
@@ -151,6 +152,9 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
     }));
   }, [records, searchQuery, onlyPullout]);
 
+  // Total / paid / balance on each card, from the same ledger as Accounts.
+  const moneyOf = useMemo(() => cardMoneyLookup(records), [records]);
+
   // Items waiting to go out, i.e. what the Pullout Report prints.
   const pulloutCount = useMemo(
     () => records.filter(r => String(r.status || '').trim() && !isStillWithAdmin(r.status) && GOING_OUT.has(orderBox(r))).length,
@@ -271,6 +275,7 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
                       key={miner}
                       minerName={miner}
                       records={items}
+                      money={moneyOf(items)}
                       allRecords={records}
                       onUpdate={onUpdate}
                       userEmail={userEmail}

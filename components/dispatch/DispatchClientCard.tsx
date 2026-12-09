@@ -25,6 +25,7 @@ import StatusBadge from '@/components/StatusBadge';
 import InvoiceModal from '@/components/InvoiceModal';
 import CustomerHistoryModal from '@/components/CustomerHistoryModal';
 import SplitItemDialog from '@/components/SplitItemDialog';
+import type { CardMoney } from '@/lib/cardMoney';
 import { computeClientMilestones, getMilestoneAlert, getMilestoneBadge, ClientMilestone } from '@/lib/milestones';
 
 interface Props {
@@ -41,6 +42,42 @@ interface Props {
   onSelect?: (ids: number[], on: boolean) => void;
   /** Reloads the sheet quietly, e.g. after an item is split. */
   onRefresh?: () => void;
+  /** Total / paid / balance of the card's parcel (AED, from Accounts). */
+  money?: CardMoney | null;
+}
+
+const aed = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The card's money at a glance, like the COD column on the courier's board. */
+function MoneySummary({ money, className = '', inline = false }: { money: CardMoney; className?: string; inline?: boolean }) {
+  const settled = money.due <= 0.005;
+  const label = settled ? (money.overpaid > 0 ? 'Overpaid' : 'Paid in full') : money.cod ? 'COD to collect' : 'Balance';
+  const big = settled ? (money.overpaid > 0 ? money.overpaid : money.total) : money.due;
+  const tone = settled ? (money.overpaid > 0 ? 'text-warning' : 'text-success') : money.cod ? 'text-primary' : 'text-destructive';
+  const tip = [
+    `Total AED ${aed(money.total)} (items + shipping)`,
+    `Paid AED ${aed(money.paid)}`,
+    money.credit > 0 ? `Store credit used AED ${aed(money.credit)}` : '',
+    money.overpaid > 0 ? `Overpaid AED ${aed(money.overpaid)}` : '',
+    `${money.cod ? 'COD to collect' : 'Balance'} AED ${aed(money.due)}`,
+    money.partial ? 'Same parcel as items on another card, so these are the whole parcel\'s amounts.' : '',
+  ].filter(Boolean).join('\n');
+  const rest = `Total ${aed(money.total)} · Paid ${aed(money.paid)}${money.credit > 0 ? ` · Credit ${aed(money.credit)}` : ''}${money.partial ? ' *' : ''}`;
+  // Phones: one line under the customer's details.
+  if (inline) return (
+    <p className={`text-xs tabular-nums ${className}`} title={tip}>
+      <span className="text-muted-foreground">{label} </span>
+      <span className={`font-bold ${tone}`}>AED {aed(big)}</span>
+      <span className="text-[10px] text-muted-foreground"> · {rest}</span>
+    </p>
+  );
+  return (
+    <div className={`text-right leading-tight tabular-nums ${className}`} title={tip}>
+      <p className="text-[9px] uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className={`text-sm font-bold ${tone}`}>AED {aed(big)}</p>
+      <p className="text-[10px] text-muted-foreground whitespace-nowrap">{rest}</p>
+    </div>
+  );
 }
 
 const MOP_OPTIONS = [
@@ -274,7 +311,7 @@ function StickyNotes({ notes }: { notes: ParsedNote[] }) {
 }
 
 // ─── Main Card ────────────────────────────────────────────────────────────────
-function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmail, clientMilestones, selectedIds, onSelect, highlight, onRefresh }: Props) {
+function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmail, clientMilestones, selectedIds, onSelect, highlight, onRefresh, money }: Props) {
   const [isExpanded, setIsExpanded] = useState(false);
   // Items whose details (fees, history, notes) are shown.
   const [openItems, setOpenItems] = useState<Set<number>>(new Set());
@@ -515,8 +552,10 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
             {first?.clientNumber && <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{first.clientNumber}</span>}
             {first?.clientAddress && <span className="flex items-center gap-1 truncate max-w-[240px]" title={first.clientAddress}><MapPin className="h-3 w-3 shrink-0" />{first.clientAddress}</span>}
           </div>
+          {money && <MoneySummary money={money} inline className="sm:hidden mt-1" />}
         </div>
         <div className="flex items-center gap-2 ml-2 shrink-0">
+          {money && <MoneySummary money={money} className="mr-1 hidden sm:block" />}
           <Button variant="outline" size="sm" className="border-primary/40 text-primary text-xs h-7" onClick={e => { e.stopPropagation(); setShowInvoice(true); }}>
             <FileText className="h-3 w-3 mr-1" /> Invoice
           </Button>
