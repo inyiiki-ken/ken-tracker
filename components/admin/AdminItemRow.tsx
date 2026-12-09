@@ -44,6 +44,10 @@ interface Props {
   userEmail?: string;
   /** Called after the item was split, to load the new row from the sheet. */
   onSplitDone?: () => void;
+  /** Asks whether the same customer's items under other pages should go too. */
+  confirmSameCustomer?: (moving: DatabaseRowType[], status: string) => Promise<DatabaseRowType[] | null>;
+  /** Saves one status on several items in one go (same date, same parcel). */
+  onSaveTogether?: (items: DatabaseRowType[], status: string) => Promise<void>;
 }
 
 function isInStore(record: DatabaseRowType): boolean {
@@ -287,7 +291,7 @@ function PromoSfToggle({ record, onGroupUpdate }: {
   );
 }
 
-function AdminItemRow({ record, onUpdate, onGroupUpdate, onDateGroupUpdate, onFillMissingMop, groupHasDP, userEmail, onSplitDone }: Props) {
+function AdminItemRow({ record, onUpdate, onGroupUpdate, onDateGroupUpdate, onFillMissingMop, groupHasDP, userEmail, onSplitDone, confirmSameCustomer, onSaveTogether }: Props) {
   const [showCancel, setShowCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   // The cancel status picked ("Cancelled", "Canceled"…), written as chosen.
@@ -474,6 +478,10 @@ function AdminItemRow({ record, onUpdate, onGroupUpdate, onDateGroupUpdate, onFi
       if (!record.modeOfPayment) { toast.error('Mode of Payment is required'); return; }
       if (record.locationOfMiner === 'Local' && !record.regions) { toast.error('Region required for Local miners'); return; }
     }
+    // The same customer under another page / liver: offer to move those too, in one save.
+    const extra = confirmSameCustomer ? await confirmSameCustomer([record], newStatus) : [];
+    if (extra === null) return;
+    if (extra.length && onSaveTogether) { await onSaveTogether([record, ...extra], newStatus); flashSaved(); return; }
     // The change history line is written by the app itself (who + when).
     await onUpdate(record.id, { status: newStatus });
     flashSaved();

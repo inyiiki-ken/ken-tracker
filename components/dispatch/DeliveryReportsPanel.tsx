@@ -14,14 +14,19 @@ import { confirmStatusFor, isOpenReport, type DeliveryReport } from '@/lib/deliv
 import { itemsByKey, itemsFor, liverKey } from '@/lib/pulloutRequests';
 import { getEffectiveStatuses } from '@/lib/statusRegistry';
 import { useVisiblePolling } from '@/lib/useVisiblePolling';
+import type { ConfirmSameCustomer } from '@/components/SameCustomerCheck';
 
 /**
  * Livers' "Delivered" / "Picked up" reports, at the top of the Dispatch board
  * under the pullout requests: confirm in one tap (sets the status and the
  * Delivered date) or reject with a reason the liver sees.
  */
-export default function DeliveryReportsPanel({ records, onRefresh, onOpenReportsChange }: {
+export default function DeliveryReportsPanel({ records, onRefresh, onOpenReportsChange, confirmSameCustomer, onSaveTogether }: {
   records: DatabaseRowType[];
+  /** Offers the same customer's items under other pages in the same parcel too. */
+  confirmSameCustomer?: ConfirmSameCustomer;
+  /** Saves those items with the confirmed status (same day as the report). */
+  onSaveTogether?: (items: DatabaseRowType[], status: string) => Promise<void>;
   /** Reload the records after items moved. */
   onRefresh?: () => void;
   /** Ids of items in an open report (kept out of the overdue reminders). */
@@ -70,6 +75,9 @@ export default function DeliveryReportsPanel({ records, onRefresh, onOpenReports
   const closeReason = (id: string) => setReasons(p => { const n = { ...p }; delete n[id]; return n; });
 
   const confirm = async (q: DeliveryReport, to: string) => {
+    // The same parcel's items under another page / liver were delivered too: ask first.
+    const extra = confirmSameCustomer ? await confirmSameCustomer(itemsFor(byKey, q.itemKeys), to) : [];
+    if (extra === null) return;
     setBusy(q.id);
     try {
       const res = await confirmDeliveryReport({
@@ -79,6 +87,7 @@ export default function DeliveryReportsPanel({ records, onRefresh, onOpenReports
       });
       const skipped = res.skipped.length ? ` · ${res.skipped.length} left as they are (${Array.from(new Set(res.skipped.map(s => s.reason))).join(', ')})` : '';
       toast.success(res.moved ? `Confirmed — ${res.moved} item${res.moved !== 1 ? 's' : ''} set to ${res.to}${skipped}` : `Confirmed — items were already ${res.to}`);
+      if (extra.length && onSaveTogether) await onSaveTogether(extra, res.to);
       onRefresh?.();
       await load();
     } catch (err) {

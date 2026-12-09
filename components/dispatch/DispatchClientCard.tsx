@@ -26,6 +26,7 @@ import InvoiceModal from '@/components/InvoiceModal';
 import CustomerHistoryModal from '@/components/CustomerHistoryModal';
 import SplitItemDialog from '@/components/SplitItemDialog';
 import type { CardMoney } from '@/lib/cardMoney';
+import type { ConfirmSameCustomer } from '@/components/SameCustomerCheck';
 import { computeClientMilestones, getMilestoneAlert, getMilestoneBadge, ClientMilestone } from '@/lib/milestones';
 
 interface Props {
@@ -44,6 +45,12 @@ interface Props {
   onRefresh?: () => void;
   /** Total / paid / balance of the card's parcel (AED, from Accounts). */
   money?: CardMoney | null;
+  /** The same customer's other cards in this box (other pages / livers), e.g. 3RD · 4 items. */
+  alsoUnder?: { group: string; count: number }[];
+  /** Asks whether the same customer's items under other pages should go too. */
+  confirmSameCustomer?: ConfirmSameCustomer;
+  /** Saves several items with one status in one go (same date, same parcel). */
+  onSaveTogether?: (items: DatabaseRowType[], status: string) => Promise<void>;
 }
 
 const aed = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -314,7 +321,7 @@ function StickyNotes({ notes }: { notes: ParsedNote[] }) {
 }
 
 // ─── Main Card ────────────────────────────────────────────────────────────────
-function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmail, clientMilestones, selectedIds, onSelect, highlight, onRefresh, money }: Props) {
+function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmail, clientMilestones, selectedIds, onSelect, highlight, onRefresh, money, alsoUnder, confirmSameCustomer, onSaveTogether }: Props) {
   const [isExpanded, setIsExpanded] = useState(false);
   // Items whose details (fees, history, notes) are shown.
   const [openItems, setOpenItems] = useState<Set<number>>(new Set());
@@ -436,6 +443,10 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
     if (fulfilmentStage(newStatus) === 'excluded') { setCancelReason(''); setCancelStatus(newStatus); setCancelRecord(record); return; }
     // Dispatch / Delivered dates fill in on their own for any shipping status
     // (Shipment International, couriers…), never overwriting one already set.
+    // The same customer under another page / liver: ask to move those too, in the same save.
+    const extra = confirmSameCustomer ? await confirmSameCustomer([getEffective(record)], newStatus, records.map(r => r.id)) : [];
+    if (extra === null) return;
+    if (extra.length && onSaveTogether) { await onSaveTogether([getEffective(record), ...extra], newStatus); return; }
     const fields: Partial<DatabaseRowType> = { status: newStatus, ...autoStageDates(getEffective(record), newStatus) };
     if (userEmail) {
       const timestamp = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -540,6 +551,15 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
                 )}
                 {milestoneBadge && (
                   <span className="text-[10px] font-bold bg-warning/20 text-warning px-1.5 py-0.5 rounded-full">{milestoneBadge}</span>
+                )}
+                {alsoUnder && alsoUnder.length > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-bold bg-attention/15 text-attention border border-attention/40 px-1.5 py-0.5 rounded-full"
+                    title={`${minerName.trim()} also has items under ${alsoUnder.map(a => `${a.group} (${a.count})`).join(', ')} in this box. Move them together so none are left behind.`}
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    Also under {alsoUnder.map(a => `${a.group} · ${a.count} item${a.count !== 1 ? 's' : ''}`).join(', ')}
+                  </span>
                 )}
               </>
             )}
@@ -791,6 +811,8 @@ export default memo(DispatchClientCard, (prev, next) => {
   if (prev.clientMilestones !== next.clientMilestones) return false;
   if (prev.onSelect !== next.onSelect) return false;
   if (prev.highlight !== next.highlight) return false;
+  if (prev.confirmSameCustomer !== next.confirmSameCustomer || prev.onSaveTogether !== next.onSaveTogether) return false;
+  if (JSON.stringify(prev.alsoUnder ?? []) !== JSON.stringify(next.alsoUnder ?? [])) return false;
   // Re-render when one of this card's ticks changes.
   if (prev.records.some(r => !!prev.selectedIds?.has(r.id) !== !!next.selectedIds?.has(r.id))) return false;
   return true;

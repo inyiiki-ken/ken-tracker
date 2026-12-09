@@ -19,6 +19,9 @@ import RemindersDialog from '@/components/RemindersDialog';
 import { computeOverdue } from '@/lib/reminders';
 import { parseDateRobust } from '@/lib/calculations';
 import { ORDER_BOXES, OrderBox, orderBox, isStillWithAdmin, shipmentDay, cancelDay, outsourceName, fulfilmentStage } from '@/lib/fulfilment';
+import { useCustomerMemory } from '@/lib/useCustomerMemory';
+import { personKeyOf, customerGroupsBySlot, slotOf } from '@/lib/sameCustomer';
+import { useSameCustomerCheck } from '@/components/SameCustomerCheck';
 import { getEffectiveStatuses } from '@/lib/statusRegistry';
 import { liverKey } from '@/lib/pulloutRequests';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -178,10 +181,31 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
       return next;
     });
   }, []);
+  // ─── Same customer under another page / liver (e.g. MAI MAI under 3RD and AMBIE):
+  // moving one card asks to move the others too, so nothing is left behind.
+  const { memory } = useCustomerMemory(records);
+  const keyOf = useMemo(() => personKeyOf(memory), [memory]);
+  const customerGroups = useMemo(() => customerGroupsBySlot(records, keyOf), [records, keyOf]);
+  const { confirm: confirmSameCustomer, dialog: sameCustomerDialog } = useSameCustomerCheck(records, keyOf);
+  /** A card's item plus the same customer's items under other pages, in ONE save (same date, same parcel). */
+  const saveTogether = useCallback(async (items: DatabaseRowType[], status: string) => {
+    const updates = items.map(r => ({ rowId: r.id, fields: { status } as Partial<DatabaseRowType> }));
+    try {
+      if (onBulkUpdate) await onBulkUpdate(updates);
+      else for (const u of updates) await onUpdate(u.rowId, u.fields);
+      toast.success(`${updates.length} items set to ${status}`);
+    } catch {
+      toast.error('Could not update all items — please try again.');
+    }
+  }, [onBulkUpdate, onUpdate]);
+
   const applyBulkStatus = async (cancelReason?: string) => {
     if (!bulkStatus || selected.size === 0) return;
     // Cancelled or returned: the reason is asked for first (the liver sees it).
     const cancelling = fulfilmentStage(bulkStatus) === 'excluded';
+    // The same customer under another page at the same step: ask to bring them too.
+    const extra = cancelling ? [] : await confirmSameCustomer(records.filter(r => selected.has(r.id)), bulkStatus);
+    if (extra === null) return;
     if (cancelling && cancelReason === undefined) {
       setBulkCancelReason('');
       setBulkCancelOpen(true);
@@ -191,7 +215,7 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
     const fields: Partial<DatabaseRowType> = cancelling
       ? { status: bulkStatus, cancelReason: (cancelReason ?? '').trim() }
       : { status: bulkStatus };
-    const updates = [...selected].map(rowId => ({ rowId, fields }));
+    const updates = [...selected, ...extra.map(r => r.id).filter(id => !selected.has(id))].map(rowId => ({ rowId, fields }));
     setBulkSaving(true);
     try {
       if (onBulkUpdate) await onBulkUpdate(updates);
@@ -238,7 +262,15 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
   };
 
   // datePrefix says what the header date is: when it shipped, or the customer's latest order.
-  const renderGroupedRecords = (groupedData: Map<string, Map<string, Map<string, DatabaseRowType[]>>>, agingWarnHours = 0, datePrefix = 'Latest order:') => {
+  const renderGroupedRecords = (groupedData: Map<string, Map<string, Map<string, DatabaseRowType[]>>>, agingWarnHours = 0, datePrefix = 'Latest order:', box?: OrderBox) => {
+    // The same customer's cards under the other pages of this box (Dispatched: same shipment day).
+    const alsoUnderOf = (miner: string, page: string, items: DatabaseRowType[]) => {
+      const slot = box && items[0] ? slotOf(items[0]) : null;
+      const m = slot ? customerGroups.get(slot)?.get(keyOf(miner)) : undefined;
+      if (!m) return undefined;
+      const list = [...m].filter(([g]) => g !== page).map(([group, count]) => ({ group, count }));
+      return list.length ? list : undefined;
+    };
     if (groupedData.size === 0) {
       return <p className="text-xs text-muted-foreground px-1 py-2">No items in this category.</p>;
     }
@@ -284,6 +316,9 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
                       selectedIds={selected}
                       onSelect={toggleSelect}
                       highlight={searchQuery}
+                      alsoUnder={alsoUnderOf(miner, page, items)}
+                      confirmSameCustomer={confirmSameCustomer}
+                      onSaveTogether={saveTogether}
                     />
                   ))}
                 </CollapsibleGroup>
@@ -326,7 +361,7 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
       />
 
       <PulloutRequestsPanel records={records} onRefresh={onRefresh} />
-      <DeliveryReportsPanel records={records} onRefresh={onRefresh} onOpenReportsChange={onOpenReportsChange} />
+      <DeliveryReportsPanel records={records} onRefresh={onRefresh} onOpenReportsChange={onOpenReportsChange} confirmSameCustomer={confirmSameCustomer} onSaveTogether={saveTogether} />
       <div className="px-4 pt-4">
         <Button size="sm" variant={onlyPullout ? 'default' : 'outline'} aria-pressed={onlyPullout}
           onClick={() => { setOnlyPullout(v => !v); setSelected(new Set()); }}>
@@ -390,7 +425,7 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
                   })()}
                 </div>
                 {group && total > 0 ? (
-                  renderGroupedRecords(group, built.warnAfter, built.key === 'dispatched' || built.key === 'delivered' ? 'Shipped' : built.key === 'cancelled' ? 'Cancelled' : 'Latest order:')
+                  renderGroupedRecords(group, built.warnAfter, built.key === 'dispatched' || built.key === 'delivered' ? 'Shipped' : built.key === 'cancelled' ? 'Cancelled' : 'Latest order:', built.key as OrderBox)
                 ) : (
                   <div className="text-center py-16 border border-dashed border-border rounded-xl">
                     <p className="text-sm text-muted-foreground">Nothing in this queue.</p>
@@ -433,6 +468,8 @@ export default function DispatchBoard({ records, searchQuery, onSearchChange, on
           </div>
         </DialogContent>
       </Dialog>
+
+      {sameCustomerDialog}
 
       {showReport && <PulloutReport records={records} exclude={reportedIds} onClose={() => setShowReport(false)} />}
       {showCancelReport && <CancelReport records={records} onClose={() => setShowCancelReport(false)} />}

@@ -24,6 +24,10 @@ import CustomerHistoryModal from '@/components/CustomerHistoryModal';
 import CancelReasonField from '@/components/CancelReasonField';
 import { fulfilmentStage, dayKey } from '@/lib/fulfilment';
 import { adminBucket, adminPageName } from '@/lib/adminBuckets';
+import { useSameCustomerCheck } from '@/components/SameCustomerCheck';
+import { otherPagesOf, personKeyOf } from '@/lib/sameCustomer';
+
+const nameKeyOf = personKeyOf(undefined);
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 
 interface Props {
@@ -172,6 +176,18 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
     }
   };
 
+  // The same customer under another page / liver (MAI MAI under 3RD and AMBIE):
+  // a status change here asks to bring those items along, in the same save.
+  const { confirm: confirmSameCustomer, dialog: sameCustomerDialog } = useSameCustomerCheck(allRecords);
+  // Only other pages are asked about: this page's other days have their own cards on purpose.
+  const samePageIds = useCallback(() => {
+    const k = nameKeyOf(minerName);
+    const pages = new Set(records.map(r => adminPageName(r).toLowerCase()));
+    return allRecords.filter(r => nameKeyOf(r.minerName) === k && pages.has(adminPageName(r).toLowerCase())).map(r => r.id);
+  }, [allRecords, records, minerName]);
+  const confirmForCard = useCallback((moving: DatabaseRowType[], status: string) => confirmSameCustomer(moving, status, samePageIds()), [confirmSameCustomer, samePageIds]);
+  const alsoUnder = useMemo(() => otherPagesOf(allRecords, records, nameKeyOf, true), [allRecords, records]);
+
   /** Bulk status with the same checks as changing one item. */
   const bulkApplyStatus = async (status: string, cancelReason?: string) => {
     if (fulfilmentStage(status) === 'excluded' && cancelReason === undefined) {
@@ -179,9 +195,16 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
       setBulkCancel(status);
       return;
     }
+    const extra = cancelReason !== undefined ? [] : await confirmForCard(records.filter(r => r.status !== status), status);
+    if (extra === null) return;
+    await applyStatusTo([...records, ...extra], status, cancelReason);
+  };
+
+  /** Saves one status on these items in one go, skipping any that aren't ready for it. */
+  const applyStatusTo = async (list: DatabaseRowType[], status: string, cancelReason?: string) => {
     const fields: Partial<DatabaseRowType> = cancelReason !== undefined ? { status, cancelReason } : { status };
     const skipped: string[] = [];
-    const ok = records.filter((r) => {
+    const ok = list.filter((r) => {
       if (r.status === status) return false;
       const dp = String(r.downpayment || '').trim();
       const hasDp = dp === 'acknowledged' || dp.toUpperCase() === 'EID' || parseFloat(dp) > 0 || (dp.toUpperCase().startsWith('CHARGE:') && parseFloat(dp.split(':')[2] || '0') > 0);
@@ -330,6 +353,15 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
             >
               {copiedName ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
             </button>
+            {alsoUnder.length > 0 && (
+              <span
+                className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold bg-attention/15 text-attention border border-attention/40 px-1.5 py-0.5 rounded-full"
+                title={`${minerName.trim()} also has items still with Admin under ${alsoUnder.map(a => `${a.group} (${a.count})`).join(', ')}. Changing the status here offers to move them too.`}
+              >
+                <AlertTriangle className="h-2.5 w-2.5" />
+                Also under {alsoUnder.map(a => `${a.group} · ${a.count}`).join(', ')}
+              </span>
+            )}
             {hasOverdue && (
               <span className="shrink-0 flex items-center gap-1 text-xs font-bold px-1.5 py-0.5 animate-pulse rounded-md text-destructive bg-destructive/10 border border-destructive/30">
                 <AlertTriangle className="h-2.5 w-2.5" />
@@ -525,6 +557,8 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
                                   groupHasDP={groupHasDP}
                                   userEmail={userEmail}
                                   onSplitDone={() => onRefresh?.(true)}
+                                  confirmSameCustomer={confirmForCard}
+                                  onSaveTogether={applyStatusTo}
                                 />
                               ))}
                             </div>
@@ -565,6 +599,8 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
           onClose={() => setShowHistory(false)}
         />
       )}
+
+      {sameCustomerDialog}
 
       <AlertDialog open={!!bulkCancel} onOpenChange={open => { if (!open) setBulkCancel(null); }}>
         <AlertDialogContent className="bg-card border-border">
