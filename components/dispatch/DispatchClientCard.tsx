@@ -51,18 +51,19 @@ const aed = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2,
 /** The card's money at a glance, like the COD column on the courier's board. */
 function MoneySummary({ money, className = '', inline = false }: { money: CardMoney; className?: string; inline?: boolean }) {
   const settled = money.due <= 0.005;
-  const label = settled ? (money.overpaid > 0 ? 'Overpaid' : 'Paid in full') : money.cod ? 'COD to collect' : 'Balance';
+  const label = settled ? (money.overpaid > 0 ? 'Overpaid' : 'Paid in full') : money.sfOnly ? 'SF to collect' : money.cod ? 'COD to collect' : 'Balance';
   const big = settled ? (money.overpaid > 0 ? money.overpaid : money.total) : money.due;
-  const tone = settled ? (money.overpaid > 0 ? 'text-warning' : 'text-success') : money.cod ? 'text-primary' : 'text-destructive';
+  const tone = settled ? (money.overpaid > 0 ? 'text-warning' : 'text-success') : money.cod || money.sfOnly ? 'text-primary' : 'text-destructive';
   const tip = [
     `Total AED ${aed(money.total)} (items + shipping)`,
     `Paid AED ${aed(money.paid)}`,
+    money.tabby > 0 ? `Incl. Tabby (auto) AED ${aed(money.tabby)}: Tabby approved, so the items count as paid. Shipping is not included.` : '',
     money.credit > 0 ? `Store credit used AED ${aed(money.credit)}` : '',
     money.overpaid > 0 ? `Overpaid AED ${aed(money.overpaid)}` : '',
-    `${money.cod ? 'COD to collect' : 'Balance'} AED ${aed(money.due)}`,
+    `${money.sfOnly ? 'SF to collect' : money.cod ? 'COD to collect' : 'Balance'} AED ${aed(money.due)}`,
     money.partial ? 'Same parcel as items on another card, so these are the whole parcel\'s amounts.' : '',
   ].filter(Boolean).join('\n');
-  const rest = `Total ${aed(money.total)} · Paid ${aed(money.paid)}${money.credit > 0 ? ` · Credit ${aed(money.credit)}` : ''}${money.partial ? ' *' : ''}`;
+  const rest = `Total ${aed(money.total)} · Paid ${aed(money.paid)}${money.tabby > 0 ? ` (Tabby ${aed(money.tabby)})` : ''}${money.credit > 0 ? ` · Credit ${aed(money.credit)}` : ''}${money.partial ? ' *' : ''}`;
   // Phones: one line under the customer's details.
   if (inline) return (
     <p className={`text-xs tabular-nums ${className}`} title={tip}>

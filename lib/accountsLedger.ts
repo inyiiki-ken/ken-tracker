@@ -58,6 +58,9 @@ export interface AccountBatch {
   /** Paid in the items' own payment columns (downpayment, amount received,
    * layaway), which carry no date. */
   itemPaid: number;
+  /** Item money Tabby pays once it approved the order (not shipping). Worked
+   * out fresh each time, so it goes away if an item is cancelled or moved back. */
+  tabbyAuto: number;
 }
 
 export interface BatchPaymentLine { id: string; date: string; method: string; reference: string; amountAED: number }
@@ -120,6 +123,18 @@ export function getKnownBatchPayments(): ShipmentPayment[] { return knownBatchPa
 
 const withoutBatchMoney = (r: DatabaseRowType): DatabaseRowType => (r.batchPaymentAED ? { ...r, batchPaymentAED: 0 } : r);
 
+/** Shown on statements and Accounts for the money Tabby pays on dispatch. */
+export const TABBY_AUTO_METHOD = 'Tabby (auto)';
+export const isTabbyPayment = (mop?: string) => /\btabby\b/i.test(mop || '');
+/** A Tabby order that Tabby approved: it left the waiting statuses ("Pending
+ * for Tabby" and other active ones) for a "For …" status (For COD, For Pick Up…),
+ * Dispatched or Delivered. Tabby pays its item price, so that counts as paid.
+ * Shipping is not part of it. Moving it back or cancelling it undoes this. */
+export const isTabbyCovered = (r: DatabaseRowType) => {
+  const stage = fulfilmentStage(r.status);
+  return (stage === 'pullout' || stage === 'dispatched' || stage === 'delivered') && isTabbyPayment(r.modeOfPayment);
+};
+
 /** What one item still needs before batch money: price, card fee and extra charges minus its own payments. */
 function itemNeed(r: DatabaseRowType): number {
   return cents(Math.max(0, calcItemPriceAED(r) + calcCCFee(r) + netChargeAED(r) - calcTotalPaid(withoutBatchMoney(r))));
@@ -170,16 +185,24 @@ function placeBatchPayments(source: DatabaseRowType[], batches: { key: string; r
  */
 export function applyBatchPayments(records: DatabaseRowType[], payments: ShipmentPayment[] = knownBatchPayments): DatabaseRowType[] {
   const active = payments.filter(p => isBatchPayment(p) && !p.deletedAt);
-  if (!active.length) return records.some(r => r.batchPaymentAED) ? records.map(withoutBatchMoney) : records;
+  if (!active.length && !records.some(isTabbyCovered)) return records.some(r => r.batchPaymentAED) ? records.map(withoutBatchMoney) : records;
   const amounts = new Map<number, number>();
   for (const [key, rows] of groupAccounts(records)) {
     const account = buildAccount(key, rows, active);
     for (const batch of account.batches) {
+      if (!batch.records.length) continue;
+      const need = new Map(batch.records.map(r => [r.id, Math.round(itemNeed(withoutBatchMoney(r)) * 100)]));
+      // Tabby's automatic money goes to its own items first.
+      let tabby = Math.round(batch.tabbyAuto * 100);
+      for (const r of batch.records.filter(isTabbyCovered)) {
+        const give = Math.min(tabby, need.get(r.id) || 0);
+        if (give > 0) { amounts.set(r.id, give); need.set(r.id, (need.get(r.id) || 0) - give); tabby -= give; }
+      }
       let money = Math.round(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0) * 100);
-      if (money <= 0 || !batch.records.length) continue;
+      if (money <= 0) continue;
       for (const r of batch.records) {
-        const give = Math.min(money, Math.round(itemNeed(r) * 100));
-        if (give > 0) { amounts.set(r.id, give); money -= give; }
+        const give = Math.min(money, need.get(r.id) || 0);
+        if (give > 0) { amounts.set(r.id, (amounts.get(r.id) || 0) + give); money -= give; }
       }
       const first = batch.records[0].id;
       if (money > 0) amounts.set(first, (amounts.get(first) || 0) + money);
@@ -200,7 +223,7 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
     const identity = accountBatchIdentity(r);
     let group = groups.get(identity.key);
     if (!group) {
-      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0, paymentLines: [], overpaid: 0, statementLines: [], itemPaid: 0 };
+      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0, paymentLines: [], overpaid: 0, statementLines: [], itemPaid: 0, tabbyAuto: 0 };
       groups.set(identity.key, group);
     }
     group.records.push(r);
@@ -236,8 +259,11 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
     batch.charges = cents(calcGroupBalance(unpaidWithoutShipping) + batch.shipping);
     totalCharges = cents(totalCharges + batch.charges);
     batch.paid = cents(batch.records.reduce((total, r) => total + calcTotalPaid(r), 0));
+    // Tabby orders are paid by Tabby once approved: what is left of their
+    // item price counts as paid. Shipping stays as balance.
+    batch.tabbyAuto = cents(batch.records.filter(isTabbyCovered).reduce((total, r) => total + itemNeed(r), 0));
   }
-  const placed = placeBatchPayments(source, batches.map(b => ({ key: b.key, records: b.records, need: cents(b.charges - b.paid) })), key, batchPayments);
+  const placed = placeBatchPayments(source, batches.map(b => ({ key: b.key, records: b.records, need: cents(b.charges - b.paid - b.tabbyAuto) })), key, batchPayments);
   for (const batch of batches) {
     batch.paymentLines = placed.get(batch.key) || [];
     const keys = new Set(batch.records.map(r => r.rowKey).filter(Boolean) as string[]);
@@ -247,7 +273,14 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
     // Lines only when they add up to what the items carry (the payment list was loaded).
     const sharedLines = Math.abs(cents(shared.reduce((s, l) => s + l.amountAED, 0)) - sharedTotal) < 0.01 ? shared : [];
     batch.itemPaid = cents(batch.paid - sharedLines.reduce((s, l) => s + l.amountAED, 0));
-    batch.statementLines = [...sharedLines, ...batch.paymentLines].sort((a, b) => a.date.localeCompare(b.date));
+    // A Tabby payment staff already entered on this batch is the same money:
+    // the automatic amount only covers what it doesn't.
+    const enteredTabby = cents(batch.paymentLines.filter(l => isTabbyPayment(l.method)).reduce((s, l) => s + l.amountAED, 0));
+    batch.tabbyAuto = cents(Math.max(0, batch.tabbyAuto - enteredTabby));
+    const tabbyLine: BatchPaymentLine[] = batch.tabbyAuto > 0 ? [{ id: `tabby-auto:${batch.key}`, date: businessDay(batch.date) || businessDay(batch.records.find(isTabbyCovered)?.deliveredDate) || businessDay(new Date().toISOString()),
+      method: TABBY_AUTO_METHOD, reference: 'Items paid by Tabby. Shipping not included.', amountAED: batch.tabbyAuto }] : [];
+    batch.statementLines = [...sharedLines, ...batch.paymentLines, ...tabbyLine].sort((a, b) => a.date.localeCompare(b.date));
+    batch.paid = cents(batch.paid + batch.tabbyAuto);
     const batchMoney = cents(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0));
     batch.paid = cents(batch.paid + batchMoney);
     if (batchMoney > 0) {
