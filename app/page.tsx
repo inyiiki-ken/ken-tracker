@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '@/lib/auth';
 import { applyBatchPayments, setKnownBatchPayments } from '@/lib/accountsLedger';
-import type { ShipmentPayment } from '@/lib/shipmentPayments';
+import { isBatchPayment, type ShipmentPayment } from '@/lib/shipmentPayments';
 import { getMyRoles, getRecords, getRoles, getRatesConfig, getPricingConfig, getTabConfig, getBusinessConfig, getLabelConfig, getAppConfig, getMasterlistMapping, getOptionsConfig, getCustomToggles, updateRecord, bulkUpdateRecords } from '@/lib/api';
 import { applyPricingConfig, hasCachedPricing } from '@/lib/pricingConfig';
 import { trimAudit } from '@/lib/auditTrim';
@@ -170,7 +170,7 @@ function AppContent() {
       if (recordsRes) {
         const loaded = recordsRes.records as DatabaseRowType[];
         setKnownBatchPayments(recordsRes.batchPayments);
-        setBatchPayments(recordsRes.batchPayments || []);
+        setBatchPayments((recordsRes.batchPayments || []).filter(isBatchPayment));
         setRecords(loaded);
         setRecordsReadAt(Date.parse(recordsRes.readAt) || Date.now());
         setKnownStatuses(loaded);

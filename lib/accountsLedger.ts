@@ -52,6 +52,12 @@ export interface AccountBatch {
   paymentLines: BatchPaymentLine[];
   /** Paid above the batch's charges by batch payments. Not store credit until staff move it. */
   overpaid: number;
+  /** Every dated payment on this batch for the statement: batch payments plus
+   * this batch's part of older shared payments, oldest first. */
+  statementLines: BatchPaymentLine[];
+  /** Paid in the items' own payment columns (downpayment, amount received,
+   * layaway), which carry no date. */
+  itemPaid: number;
 }
 
 export interface BatchPaymentLine { id: string; date: string; method: string; reference: string; amountAED: number }
@@ -103,8 +109,12 @@ export function accountBatchIdentity(r: DatabaseRowType, timezoneOffsetMs?: numb
 // Batch payments loaded for this tenant (Accounts and the main screen set
 // them), so every screen that builds an account places them the same way.
 let knownBatchPayments: ShipmentPayment[] = [];
+// Older payments shared per item: only used to list them with their dates on statements.
+let knownSharedPayments: ShipmentPayment[] = [];
 export function setKnownBatchPayments(payments: ShipmentPayment[] | null | undefined): void {
-  knownBatchPayments = (payments || []).filter(p => isBatchPayment(p) && !p.deletedAt);
+  const active = (payments || []).filter(p => !p.deletedAt);
+  knownBatchPayments = active.filter(isBatchPayment);
+  knownSharedPayments = active.filter(p => !isBatchPayment(p));
 }
 export function getKnownBatchPayments(): ShipmentPayment[] { return knownBatchPayments; }
 
@@ -190,7 +200,7 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
     const identity = accountBatchIdentity(r);
     let group = groups.get(identity.key);
     if (!group) {
-      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0, paymentLines: [], overpaid: 0 };
+      group = { ...identity, records: [], charges: 0, shipping: 0, paid: 0, creditUsed: 0, cancelledCreditUsed: 0, creditAdded: 0, due: 0, paymentLines: [], overpaid: 0, statementLines: [], itemPaid: 0 };
       groups.set(identity.key, group);
     }
     group.records.push(r);
@@ -230,6 +240,14 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
   const placed = placeBatchPayments(source, batches.map(b => ({ key: b.key, records: b.records, need: cents(b.charges - b.paid) })), key, batchPayments);
   for (const batch of batches) {
     batch.paymentLines = placed.get(batch.key) || [];
+    const keys = new Set(batch.records.map(r => r.rowKey).filter(Boolean) as string[]);
+    const shared = knownSharedPayments.map(p => ({ id: p.id, date: p.date, method: p.method, reference: p.reference,
+      amountAED: cents(p.allocations.reduce((s, a) => s + (keys.has(a.rowKey) ? a.amountAED : 0), 0)) })).filter(l => l.amountAED > 0);
+    const sharedTotal = cents(batch.records.reduce((s, r) => s + (Number(r.shipmentPaymentAED) || 0), 0));
+    // Lines only when they add up to what the items carry (the payment list was loaded).
+    const sharedLines = Math.abs(cents(shared.reduce((s, l) => s + l.amountAED, 0)) - sharedTotal) < 0.01 ? shared : [];
+    batch.itemPaid = cents(batch.paid - sharedLines.reduce((s, l) => s + l.amountAED, 0));
+    batch.statementLines = [...sharedLines, ...batch.paymentLines].sort((a, b) => a.date.localeCompare(b.date));
     const batchMoney = cents(batch.paymentLines.reduce((s, l) => s + l.amountAED, 0));
     batch.paid = cents(batch.paid + batchMoney);
     if (batchMoney > 0) {

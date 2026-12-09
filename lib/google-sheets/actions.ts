@@ -23,7 +23,7 @@ import { customersEverWithOtherLivers, customersWithOtherLivers, sharedShippingC
 import { buildCustomerMemory, fillFromMemory, isSpellingFix, rememberedNote, UPLOAD_FILL_FIELDS, type CustomerMemory } from "@/lib/customerMemory";
 import { readStoredCustomers, rememberAliases } from "./customerMemoryStore";
 import { readShipmentPayments } from './shipmentPaymentStore';
-import { attachShipmentPayments, isBatchPayment, type ShipmentPayment } from '@/lib/shipmentPayments';
+import { attachShipmentPayments, type ShipmentPayment } from '@/lib/shipmentPayments';
 
 
 /**
@@ -240,8 +240,9 @@ export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ re
   const aliases = await getTenantColumnAliases();
   const payments = await readShipmentPayments();
   const all = attachShipmentPayments(rows.map((r) => rowToDatabaseRecord(r, aliases)), payments);
-  // Batch payments are placed on the screen (they need prices); livers never get them.
-  if (access.all || !isLiverOnly(access.roles)) return { records: all, readAt, batchPayments: payments.filter(p => isBatchPayment(p) && !p.deletedAt) };
+  // Payments for the screen: batch payments are placed there (they need prices) and
+  // statements list every payment with its date. Livers never get them.
+  if (access.all || !isLiverOnly(access.roles)) return { records: all, readAt, batchPayments: payments.filter(p => !p.deletedAt) };
 
   // A liver only ever gets her own items (her "name" in the Roles tab). No
   // name yet ⇒ nothing; the Liver tab explains what to ask the admin.
