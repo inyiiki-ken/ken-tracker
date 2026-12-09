@@ -32,6 +32,8 @@ import type { AccountBatch } from '@/lib/accountsLedger';
 import { toast } from 'sonner';
 import { useCompactMode } from '@/lib/compactMode';
 import { fulfilmentStage } from '@/lib/fulfilment';
+import { useSameCustomerCheck } from '@/components/SameCustomerCheck';
+import { pageGroupOf } from '@/lib/formatters';
 import CancelReasonField from '@/components/CancelReasonField';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 
@@ -72,6 +74,9 @@ function AccountsClientCard({ minerName, records, batch, title, onUpdate }: Prop
     }
   }, [onUpdate]);
 
+  // The same customer's items under another page / liver in this batch, at the
+  // same step: offer to move them too, so none are left behind.
+  const { confirm: confirmSameCustomer, dialog: sameCustomerDialog } = useSameCustomerCheck(records);
   const handleStatusChange = useCallback(async (record: DatabaseRowType, newStatus: string) => {
     if (fulfilmentStage(newStatus) === 'excluded') {
       setStatusResetKeys(prev => ({ ...prev, [record.id]: (prev[record.id] || 0) + 1 }));
@@ -79,8 +84,12 @@ function AccountsClientCard({ minerName, records, batch, title, onUpdate }: Prop
       setPendingCancel({ record, status: newStatus });
       return;
     }
+    const samePage = records.filter(r => pageGroupOf(r) === pageGroupOf(record)).map(r => r.id);
+    const extra = await confirmSameCustomer([record], newStatus, samePage);
+    if (extra === null) { setStatusResetKeys(prev => ({ ...prev, [record.id]: (prev[record.id] || 0) + 1 })); return; }
     await applyStatus(record, newStatus);
-  }, [applyStatus]);
+    for (const r of extra) await applyStatus(r, newStatus);
+  }, [applyStatus, confirmSameCustomer, records]);
 
   const copyRecord = useCallback((record: DatabaseRowType) => {
     const text = [
@@ -226,6 +235,7 @@ function AccountsClientCard({ minerName, records, batch, title, onUpdate }: Prop
         </div>
       )}
 
+      {sameCustomerDialog}
       <AlertDialog open={!!pendingCancel} onOpenChange={open => { if (!open) setPendingCancel(null); }}>
         <AlertDialogContent className="bg-card border-border">
           <AlertDialogHeader>

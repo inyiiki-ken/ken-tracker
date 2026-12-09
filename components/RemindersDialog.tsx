@@ -14,6 +14,7 @@ import { computeOverdue, hoursInStatus, statusSince, MAX_HOLD_DAYS, parseSnooze,
 import { customerKey, gramsLabel } from "@/lib/calculations";
 import { newestPurchaseByCustomer } from "@/lib/purchaseDates";
 import { dayKey, fulfilmentStage } from "@/lib/fulfilment";
+import { useSameCustomerCheck, type ConfirmSameCustomer } from "@/components/SameCustomerCheck";
 
 type BulkUpdate = (updates: { rowId: number; fields: Partial<DatabaseRowType> }[]) => Promise<void>;
 
@@ -26,8 +27,10 @@ function statusFor(stage: "dispatched" | "delivered" | "excluded", preferred: st
 }
 
 /** Mark Dispatched / Delivered, Cancel and Snooze for the ticked overdue items of one customer. */
-function CardActions({ items, onBulkUpdate, selected }: {
+function CardActions({ items, onBulkUpdate, selected, confirmSameCustomer }: {
   items: DatabaseRowType[]; onBulkUpdate: BulkUpdate; selected: Set<number>;
+  /** Offers the same customer's items under other pages (same step) too. */
+  confirmSameCustomer?: ConfirmSameCustomer;
 }) {
   const [mode, setMode] = useState<"" | "cancel" | "snooze">("");
   const [reason, setReason] = useState("");
@@ -36,8 +39,14 @@ function CardActions({ items, onBulkUpdate, selected }: {
   const [busy, setBusy] = useState(false);
   const picked = items.filter((r) => selected.has(r.id));
   const notShipped = picked.filter((r) => !["dispatched", "delivered"].includes(fulfilmentStage(r.status)));
-  const run = async (rows: DatabaseRowType[], fields: (r: DatabaseRowType) => Partial<DatabaseRowType>, done: string) => {
+  const run = async (rows: DatabaseRowType[], fields: (r: DatabaseRowType) => Partial<DatabaseRowType>, done: string, moveTo?: string) => {
     if (!rows.length || busy) return;
+    // Dispatched / Delivered: the same customer's items under another page go in the same save.
+    if (moveTo && confirmSameCustomer) {
+      const extra = await confirmSameCustomer(rows, moveTo, items.map((r) => r.id));
+      if (extra === null) return;
+      rows = [...rows, ...extra];
+    }
     setBusy(true);
     try {
       await onBulkUpdate(rows.map((r) => ({ rowId: r.id, fields: fields(r) })));
@@ -52,11 +61,11 @@ function CardActions({ items, onBulkUpdate, selected }: {
     <div className="mt-2 border-t border-border/60 pt-2 space-y-2">
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy || !notShipped.length}
-          onClick={() => run(notShipped, () => ({ status: statusFor("dispatched", "Dispatched") }), "marked Dispatched")}>
+          onClick={() => run(notShipped, () => ({ status: statusFor("dispatched", "Dispatched") }), "marked Dispatched", statusFor("dispatched", "Dispatched"))}>
           <Truck className="h-3 w-3 mr-1" />Mark Dispatched
         </Button>
         <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={busy || !picked.length}
-          onClick={() => run(picked, () => ({ status: statusFor("delivered", "Delivered") }), "marked Delivered")}>
+          onClick={() => run(picked, () => ({ status: statusFor("delivered", "Delivered") }), "marked Delivered", statusFor("delivered", "Delivered"))}>
           <CheckCircle2 className="h-3 w-3 mr-1" />Mark Delivered
         </Button>
         <Button size="sm" variant="outline" className="h-7 text-[11px] text-destructive" disabled={busy || !picked.length}
@@ -140,13 +149,14 @@ function groupByClient(list: DatabaseRowType[], section: OverdueSection): Remind
   return [...map.values()].sort((a, b) => b.oldestHours - a.oldestHours);
 }
 
-function ClientCard({ group, section, audience, ownNewest, onBulkUpdate }: {
+function ClientCard({ group, section, audience, ownNewest, onBulkUpdate, confirmSameCustomer }: {
   group: ReminderGroup;
   section: OverdueSection;
   audience: Audience;
   /** Liver mode: her own newest purchase per customer. */
   ownNewest?: Map<string, Date>;
   onBulkUpdate?: BulkUpdate;
+  confirmSameCustomer?: ConfirmSameCustomer;
 }) {
   const [selected, setSelected] = useState<Set<number>>(() => new Set(group.items.map((r) => r.id)));
   const actions = audience === "dispatch" && !!onBulkUpdate;
@@ -212,7 +222,7 @@ function ClientCard({ group, section, audience, ownNewest, onBulkUpdate }: {
             ))}
           </ul>
           {lastNote && <p className={`${small} text-muted-foreground italic mt-1`}>Last note (snoozed to {formatDate(lastNote.until)}): {lastNote.note}</p>}
-          {actions && <CardActions items={group.items} onBulkUpdate={onBulkUpdate!} selected={selected} />}
+          {actions && <CardActions items={group.items} onBulkUpdate={onBulkUpdate!} selected={selected} confirmSameCustomer={confirmSameCustomer} />}
         </div>
         <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${urgent ? `bg-destructive/15 text-destructive border-destructive/30${liver ? "" : " animate-pulse"}` : "bg-warning/15 text-warning border-warning/30"}`}>
           {pill}
@@ -246,7 +256,10 @@ export default function RemindersDialog({
     .map((s) => (exclude?.size ? { ...s, items: s.items.filter((r) => !exclude.has(r.id)) } : s))
     .filter((s) => s.items.length > 0);
   const ownNewest = audience === "liver" ? newestPurchaseByCustomer(records) : undefined;
+  const { confirm: confirmSameCustomer, dialog: sameCustomerDialog } = useSameCustomerCheck(allRecords ?? records);
   return (
+    <>
+    {sameCustomerDialog}
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto bg-card border-border" aria-describedby={undefined}>
         <DialogHeader>
@@ -264,11 +277,12 @@ export default function RemindersDialog({
                 <Clock className="h-3.5 w-3.5" /> {section.rule.title} ({groups.length} client{groups.length !== 1 ? "s" : ""} · {section.items.length} item{section.items.length !== 1 ? "s" : ""})
               </h3>
               <p className={`${audience === "liver" ? "text-xs" : "text-[10px]"} text-muted-foreground`}>{audience === "liver" ? "Follow up now." : section.rule.hint}</p>
-              {groups.map((g) => <ClientCard key={g.name} group={g} section={section} audience={audience} ownNewest={ownNewest} onBulkUpdate={onBulkUpdate} />)}
+              {groups.map((g) => <ClientCard key={g.name} group={g} section={section} audience={audience} ownNewest={ownNewest} onBulkUpdate={onBulkUpdate} confirmSameCustomer={audience === "dispatch" ? confirmSameCustomer : undefined} />)}
             </div>
           );
         })}
       </DialogContent>
     </Dialog>
+    </>
   );
 }

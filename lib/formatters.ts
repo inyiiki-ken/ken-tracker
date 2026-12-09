@@ -149,6 +149,15 @@ export function groupByLocationSourceLiverDateMiner(
 }
 
 // page -> dateOfLive -> miner -> records (same hierarchy as Admin Pipeline)
+/** The page heading an item is filed under on the boards (a few long page names are shortened). */
+export function pageGroupOf(record: DatabaseRowType): string {
+  const pageKey = (record.page || 'Other').trim();
+  if (pageKey.toUpperCase().includes('MYK')) return 'MYK';
+  if (pageKey.toUpperCase().includes('EMPIRE')) return 'Empire Gold By ETG';
+  if (pageKey.toUpperCase().includes('ALIYAH')) return "Aliyah's Sterling Silver Collection";
+  return pageKey;
+}
+
 export function groupByPageDateMiner(
   records: DatabaseRowType[],
   /** Which date to group by — the live date unless given (e.g. shipment date). */
@@ -158,11 +167,7 @@ export function groupByPageDateMiner(
 ): Map<string, Map<string, Map<string, DatabaseRowType[]>>> {
   const map = new Map<string, Map<string, Map<string, DatabaseRowType[]>>>();
   for (const record of records) {
-    let pageKey = (record.page || 'Other').trim();
-    if (pageKey.toUpperCase().includes('MYK')) pageKey = 'MYK';
-    else if (pageKey.toUpperCase().includes('EMPIRE')) pageKey = 'Empire Gold By ETG';
-    else if (pageKey.toUpperCase().includes('ALIYAH')) pageKey = "Aliyah's Sterling Silver Collection";
-    if (groupOf) pageKey = groupOf(record);
+    const pageKey = groupOf ? groupOf(record) : pageGroupOf(record);
     const date = dateOf(record) || 'Unknown Date';
     const miner = record.minerName?.trim() || 'Unknown Client';
     if (!map.has(pageKey)) map.set(pageKey, new Map());
