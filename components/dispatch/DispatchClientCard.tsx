@@ -67,6 +67,7 @@ function MoneySummary({ money, className = '', inline = false }: { money: CardMo
   // Phones: one line under the customer's details.
   if (inline) return (
     <p className={`text-xs tabular-nums ${className}`} title={tip}>
+      {money.tabby > 0 && <span className="mr-1 rounded border border-success px-1 text-[9px] font-black tracking-wider text-success">TABBY APPROVED</span>}
       <span className="text-muted-foreground">{label} </span>
       <span className={`font-bold ${tone}`}>AED {aed(big)}</span>
       <span className="text-[10px] text-muted-foreground"> · {rest}</span>
@@ -74,6 +75,7 @@ function MoneySummary({ money, className = '', inline = false }: { money: CardMo
   );
   return (
     <div className={`text-right leading-tight tabular-nums ${className}`} title={tip}>
+      {money.tabby > 0 && <p className="mb-0.5 inline-block -rotate-3 rounded border-2 border-success px-1.5 text-[9px] font-black tracking-widest text-success">TABBY APPROVED</p>}
       <p className="text-[9px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className={`text-sm font-bold ${tone}`}>AED {aed(big)}</p>
       <p className="text-[10px] text-muted-foreground whitespace-nowrap">{rest}</p>
