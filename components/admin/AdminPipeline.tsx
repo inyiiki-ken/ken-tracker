@@ -425,7 +425,7 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
           )}
       </div>
       {showAddModal && <AddClientModal onClose={() => setShowAddModal(false)} userFirstName={userFirstName} userEmail={userEmail} onRefresh={onRefresh} existingRecords={records} />}
-      {showCustomers && <CustomersModal onClose={() => setShowCustomers(false)} records={records} />}
+      {showCustomers && <CustomersModal onClose={() => setShowCustomers(false)} records={records} onRefresh={onRefresh} />}
       {showMergeModal && <MergeClientsModal onClose={() => setShowMergeModal(false)} onRefresh={onRefresh} records={records} />}
     </div>
   );

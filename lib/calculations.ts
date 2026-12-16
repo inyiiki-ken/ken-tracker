@@ -5,7 +5,7 @@ import { parseBillingModifiers, getTotalChargesAED, getTotalDiscountsAED } from 
 import { getTimezoneOffsetMs } from '@/lib/businessConfig';
 import { getMakingCharge, getPricing } from '@/lib/pricingConfig';
 import { getMasterlistMapping } from '@/lib/masterlistMapping';
-import { getUsdToAed, getPerPcFallback, getB1t1Multiplier, getCcSurchargeRate, getShippingFeeForRegion, getShippingFeeInternational, getShippingFeeMeetUp } from '@/lib/pricingConfig';
+import { getUsdToAed, getPerPcFallback, getB1t1Multiplier, getCcSurchargeRate, matchShippingRegion, getShippingFeeForRegion, getShippingFeeInternational, getShippingFeeMeetUp } from '@/lib/pricingConfig';
 import { isUnitMode } from '@/lib/businessConfig';
 
 export function parseNum(x: unknown): number {
@@ -488,7 +488,10 @@ export function calcShippingFee(record: DatabaseRowType): number {
   // Shipping fees), so zones can be changed without a code release.
   const deliveryRegion = mop.includes('(') ? mop : region;
   if (loc === 'LOCAL' || mop.includes('cod') || mop.includes('bank transfer aed')) {
-    return getShippingFeeForRegion(deliveryRegion || region);
+    // No zone in the Region / payment: the address may name one ("…, Western Region").
+    return matchShippingRegion(deliveryRegion || region)
+      ?? matchShippingRegion(record.clientAddress)
+      ?? getShippingFeeForRegion('');
   }
   return 0;
 }
@@ -783,12 +786,34 @@ export function shipmentIdentityFor(row: DatabaseRowType, all: DatabaseRowType[]
   return `shipment:${now}`;
 }
 
-/** The row a customer's shipping fee is worked out from (the promo one, else the first); null when free. */
+/**
+ * The row a customer's shipping fee is worked out from: the promo one, else the
+ * one with the newest delivery details (a corrected Region / address on a later
+ * order wins over an older order that has none); null when free.
+ */
 export function shippingFeeRow(records: DatabaseRowType[]): DatabaseRowType | null {
   if (!records.length) return null;
   const promo = records.find(r => isPromoSf(r));
   const anyFree = !promo && records.some(r => isFreeSf(r));
-  return anyFree ? null : promo || records[0];
+  if (anyFree) return null;
+  if (promo) return promo;
+  const hasDelivery = (r: DatabaseRowType) => !!String(r.regions ?? '').trim() || !!String(r.clientAddress ?? '').trim();
+  return newestFirst(records).find(hasDelivery) || records[0];
+}
+
+/** Newest order first (live date; on the same date the later row). */
+export function newestFirst(records: DatabaseRowType[]): DatabaseRowType[] {
+  return records
+    .map((r, i) => ({ r, i, t: parseDateRobust(r.dateOfLive)?.getTime() ?? 0 }))
+    .sort((a, b) => b.t - a.t || b.i - a.i)
+    .map(x => x.r);
+}
+
+/** A customer's address and phone: the newest one written on any of her orders. */
+export function latestContact(records: DatabaseRowType[]): { address: string; phone: string } {
+  const sorted = newestFirst(records);
+  const pick = (k: 'clientAddress' | 'clientNumber') => String(sorted.find(r => String(r[k] ?? '').trim())?.[k] ?? '').trim();
+  return { address: pick('clientAddress'), phone: pick('clientNumber') };
 }
 
 /** Balance owed for ONE customer's items, computed the way the invoice does. */

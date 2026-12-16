@@ -235,18 +235,26 @@ export function getCcIncludeShipping(): boolean {
 
 /** Shipping fee for a region label (case-insensitive contains match). */
 export function getShippingFeeForRegion(regionLabel: string): number {
+  return matchShippingRegion(regionLabel) ?? getPricing().shippingFeeDefault;
+}
+
+/**
+ * The fee of the Settings → Pricing zone named in `text` (a region, a payment
+ * like "COD (Western Region)", or an address), or undefined when it names none.
+ */
+export function matchShippingRegion(text: string | undefined): number | undefined {
   const cfg = getPricing();
-  const hay = String(regionLabel ?? "").toLowerCase();
-  if (!hay) return cfg.shippingFeeDefault;
+  const hay = String(text ?? "").toLowerCase();
+  if (!hay.trim()) return undefined;
   // Longest key first so "ras al khaimah" wins over a shorter partial. The
   // Western Region (Al Dhafra) is part of Abu Dhabi, so its keys are checked
   // first: "Abu Dhabi - Western" is the Western fee, not Abu Dhabi's.
   const subRegion = (k: string) => /western|dhafra/i.test(k) ? 1 : 0;
   const keys = Object.keys(cfg.shippingFees).sort((a, b) => subRegion(b) - subRegion(a) || b.length - a.length);
   for (const k of keys) {
-    if (hay.includes(k)) return cfg.shippingFees[k];
+    if (k && hay.includes(k)) return cfg.shippingFees[k];
   }
-  return cfg.shippingFeeDefault;
+  return undefined;
 }
 
 export function getShippingFeeInternational(): number {

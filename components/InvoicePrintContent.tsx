@@ -2,7 +2,7 @@
 
 import { DatabaseRowType } from '@/types';
 import { isTabbyCovered } from '@/lib/accountsLedger';
-import { roundPrice, calcItemPriceAED, tabbyMultiplier, calcShippingFee, isPcItem, getQty, clientRateAED, isFreeSf, isPromoSf, calcTotalPaid, getEffectiveCurrency, getPaymentCurrency, calcGroupBalance, groupShippingFee, isPickUpPayment } from '@/lib/calculations';
+import { roundPrice, calcItemPriceAED, tabbyMultiplier, calcShippingFee, isPcItem, getQty, clientRateAED, isFreeSf, isPromoSf, calcTotalPaid, getEffectiveCurrency, getPaymentCurrency, calcGroupBalance, groupShippingFee, isPickUpPayment, latestContact } from '@/lib/calculations';
 import { getUsdToAed, getCcSurchargeRate } from '@/lib/pricingConfig';
 import { getRatesForDate } from '@/lib/ratesStore';
 import { numberToWords } from '@/lib/numberToWords';
@@ -89,6 +89,8 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
     : DEFAULT_INVOICE_NOTES;
   const WATERMARK_TEXT = `${settings.companyName.toUpperCase()} OFFICIAL`;
   const first = records[0];
+  // Newest address / phone across the invoice's orders (an update on any order shows).
+  const contact = latestContact([...priorRecords, ...records]);
   // Per-page brand logo (if set for this invoice's page), else the default invoice logo.
   // Then the header logo, so a customer with only one logo still gets it on invoices.
   const effectiveLogo = (first?.page && pageLogos[first.page]) || invoiceLogo || headerLogo;
@@ -448,11 +450,11 @@ export default function InvoicePrintContent({ records, currency, ccIncludeShippi
                 <div style={{ fontWeight: 700, fontSize: 20, textAlign: 'center', letterSpacing: 1 }}>
                   {(first?.minerName || '').toUpperCase()}
                 </div>
-                {(first?.clientAddress || first?.clientNumber) && (
+                {(contact.address || contact.phone) && (
                   <div style={{ fontSize: 11, textAlign: 'center', marginTop: 4, color: '#333' }}>
-                    {first?.clientAddress}
-                    {first?.clientAddress && first?.clientNumber ? ' · ' : ''}
-                    {first?.clientNumber}
+                    {contact.address}
+                    {contact.address && contact.phone ? ' · ' : ''}
+                    {contact.phone}
                   </div>
                 )}
               </td>
