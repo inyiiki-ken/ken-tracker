@@ -9,16 +9,28 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { DatabaseRowType } from '@/types';
-import { saveCustomerMemory, deleteCustomerMemory, importCustomerList } from '@/lib/api';
+import { saveCustomerMemory, deleteCustomerMemory, importCustomerList, bulkUpdateRecords } from '@/lib/api';
 import { useCustomerMemory } from '@/lib/useCustomerMemory';
-import { MEMORY_FIELDS, MEMORY_FIELD_LABELS, type CustomerProfile, type Learned, type MemoryField, type StoredCustomer, type CustomerType } from '@/lib/customerMemory';
+import { MEMORY_FIELDS, MEMORY_FIELD_LABELS, profileFor, type CustomerProfile, type Learned, type MemoryField, type StoredCustomer, type CustomerType } from '@/lib/customerMemory';
 import { readCustomerFile } from '@/lib/customerImport';
 import { getOptions } from '@/lib/optionsConfig';
 import { formatDate } from '@/lib/formatters';
+import { fulfilmentStage } from '@/lib/fulfilment';
 
 interface Props {
   onClose: () => void;
   records: DatabaseRowType[];
+  /** Reload the orders after her open orders were updated. */
+  onRefresh?: () => void;
+}
+
+/** Delivery details that an edit here also writes onto her orders that haven't left yet. */
+const ORDER_FIELDS = ['clientAddress', 'clientNumber', 'regions', 'locationOfMiner'] as const;
+
+/** Her orders still waiting to go out (not dispatched, delivered, cancelled or returned). */
+function isOpenOrder(r: DatabaseRowType): boolean {
+  const stage = fulfilmentStage(r.status);
+  return stage === 'active' || stage === 'pullout';
 }
 
 /** Dropdown list (from Settings) for a field, or null for free text. */
@@ -39,7 +51,7 @@ function sourceText(l?: Learned): string {
 
 const NONE = '__none__';
 
-function CustomerEditor({ profile, onSaved }: { profile: CustomerProfile; onSaved: () => Promise<void> }) {
+function CustomerEditor({ profile, orders, onSaved }: { profile: CustomerProfile; orders: DatabaseRowType[]; onSaved: (ordersChanged: boolean) => Promise<void> }) {
   const [name, setName] = useState(profile.name);
   const [aliases, setAliases] = useState(profile.aliases.join(', '));
   const [type, setType] = useState<CustomerType>(profile.type);
@@ -72,8 +84,28 @@ function CustomerEditor({ profile, onSaved }: { profile: CustomerProfile; onSave
           source: '', updatedBy: '', updatedAt: '',
         },
       });
-      toast.success(`${name.toUpperCase()} saved. New orders will use these details.`);
-      await onSaved();
+      // Her address / phone / region also go on her orders that haven't left
+      // yet, so their invoice, Dispatch card and shipping fee use them. Blank
+      // fields here leave the orders as they are.
+      const changed = ORDER_FIELDS.filter(f => (fields[f] ?? '').trim());
+      const stamp = new Date().toISOString();
+      const updates = changed.length ? orders.filter(isOpenOrder).flatMap(r => {
+        const patch: Partial<DatabaseRowType> = {};
+        for (const f of changed) {
+          const v = (fields[f] ?? '').trim();
+          if (String(r[f] ?? '').trim() !== v) patch[f] = v;
+        }
+        const keys = Object.keys(patch);
+        if (!keys.length) return [];
+        const lines = String(r.auditTrail ?? '').split('\n').filter(Boolean);
+        lines.push(`${stamp} | Customers | Updated ${keys.map(k => MEMORY_FIELD_LABELS[k as MemoryField]).join(', ')} from the Customers page`);
+        return [{ rowId: r.id, rowKey: r.rowKey, fields: { ...patch, auditTrail: lines.slice(-20).join('\n') } }];
+      }) : [];
+      if (updates.length) await bulkUpdateRecords({ updates });
+      toast.success(updates.length
+        ? `${name.toUpperCase()} saved. ${updates.length} open order${updates.length === 1 ? '' : 's'} updated too.`
+        : `${name.toUpperCase()} saved. New orders will use these details.`);
+      await onSaved(updates.length > 0);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -86,7 +118,7 @@ function CustomerEditor({ profile, onSaved }: { profile: CustomerProfile; onSave
     try {
       await deleteCustomerMemory({ name: profile.stored?.name || profile.name });
       toast.success('Saved details removed. Her orders still count.');
-      await onSaved();
+      await onSaved(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed');
     } finally {
@@ -167,7 +199,7 @@ function CustomerEditor({ profile, onSaved }: { profile: CustomerProfile; onSave
   );
 }
 
-export default function CustomersModal({ onClose, records }: Props) {
+export default function CustomersModal({ onClose, records, onRefresh }: Props) {
   const { memory, loaded, reload } = useCustomerMemory(records);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string | null>(null);
@@ -277,7 +309,7 @@ export default function CustomersModal({ onClose, records }: Props) {
                     </div>
                     <ChevronDown className={`h-4 w-4 text-muted-foreground shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                   </button>
-                  {isOpen && <CustomerEditor key={`${p.key}|${p.stored?.updatedAt ?? ''}`} profile={p} onSaved={async () => { await reload(); setOpen(null); }} />}
+                  {isOpen && <CustomerEditor key={`${p.key}|${p.stored?.updatedAt ?? ''}`} profile={p} orders={records.filter(r => profileFor(String(r.minerName ?? ''), memory)?.key === p.key)} onSaved={async (ordersChanged) => { await reload(); if (ordersChanged) onRefresh?.(); setOpen(null); }} />}
                 </div>
               );
             })}

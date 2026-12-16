@@ -18,7 +18,7 @@ import { parseNotes, buildNoteAppend, type ParsedNote } from '@/lib/notes';
 import { toast } from 'sonner';
 import { DatabaseRowType } from '@/types';
 import { useCompactMode } from '@/lib/compactMode';
-import { calcShippingFee, isFreeSf, isPromoSf, getPromoSf, getQty, calcTotalPaid, calcItemPriceAED, calcCCFee, roundPrice, canSplitItem } from '@/lib/calculations';
+import { calcShippingFee, isFreeSf, isPromoSf, getPromoSf, getQty, calcTotalPaid, calcItemPriceAED, calcCCFee, roundPrice, canSplitItem, latestContact } from '@/lib/calculations';
 import { getEffectiveStatuses } from '@/lib/statusRegistry';
 import { getOptions } from '@/lib/optionsConfig';
 import StatusBadge from '@/components/StatusBadge';
@@ -420,6 +420,7 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
   }, [onUpdate, localOverrides]);
 
   const first = records[0];
+  const contact = latestContact(records);
   const deliverySummary = getDeliverySummary(records);
   // Order dates on this card, e.g. "Ordered Sep 26 – Sep 30", so a card filed
   // under its latest (or shipped) date still shows when each item was ordered.
@@ -572,8 +573,8 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
             {orderedRange && <span>{orderedRange}</span>}
             {!isCompact && <span className={deliverySummary.startsWith('🔴') ? 'text-destructive font-medium' : ''}>{deliverySummary}</span>}
             {!isCompact && first?.liverName && <span className="flex items-center gap-1"><Upload className="h-3 w-3" />{first.liverName}</span>}
-            {first?.clientNumber && <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{first.clientNumber}</span>}
-            {first?.clientAddress && <span className="flex items-center gap-1 truncate max-w-[240px]" title={first.clientAddress}><MapPin className="h-3 w-3 shrink-0" />{first.clientAddress}</span>}
+            {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{contact.phone}</span>}
+            {contact.address && <span className="flex items-center gap-1 truncate max-w-[240px]" title={contact.address}><MapPin className="h-3 w-3 shrink-0" />{contact.address}</span>}
           </div>
           {money && <MoneySummary money={money} inline className="sm:hidden mt-1" />}
         </div>
