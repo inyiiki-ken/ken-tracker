@@ -38,6 +38,9 @@ export interface SukiCtx {
   afterTaken: (ids: number[], opts?: { invoice?: boolean }) => void;
   change: (s: Pick<SukiState, 'key' | 'name'>, op: SukiOp) => Promise<SukiCard | null>;
   saveConfig: (cfg: SukiConfig) => Promise<boolean>;
+  /** Why the cards couldn't be read, or ''. */
+  loadError: string;
+  reload: () => void;
   onRefresh: () => Promise<void> | void;
   onUpdate: (rowId: number, fields: Partial<DatabaseRowType>) => Promise<void>;
   numberInvoice: (rows: DatabaseRowType[]) => Promise<void>;
@@ -69,6 +72,7 @@ export function SukiProvider(props: Props) {
 
 function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, takenRef, children }: Props) {
   const [data, setData] = useState<{ cfg: SukiConfig; cards: SukiCard[]; linkBase: string } | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [win, setWin] = useState<SukiWin | null>(null);
   const [queue, setQueue] = useState<SukiWin[]>([]);
   const [, setRatesV] = useState(0);
@@ -77,7 +81,11 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
     try {
       const res = await getSuki();
       setData(res && { cfg: parseSukiConfig(res.config), cards: res.cards, linkBase: res.linkBase });
-    } catch (e) { console.error('Suki cards could not be loaded:', e); }
+      setLoadError('');
+    } catch (e) {
+      console.error('Suki cards could not be loaded:', e);
+      setLoadError('Check the internet, then tap Try again.');
+    }
   }, []);
   useEffect(() => {
     void reload();
@@ -195,6 +203,7 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
   const open = useCallback((w: SukiWin | null) => { if (w) setWin(w); else close(); }, [close]);
 
   const value: SukiCtx = {
+    loadError, reload: () => { void reload(); },
     cfg, cards, states, records, today, can, open, afterTaken, change, saveConfig, onRefresh, onUpdate, numberInvoice, userEmail,
     goldToday: goldRateSetFor(today),
     linkOf: s => (data?.linkBase && s.card?.links?.[0] ? data.linkBase + s.card.links[0] : ''),

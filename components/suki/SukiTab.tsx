@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { getTabConfig, saveTabConfig } from '@/lib/api';
 import { customerKey } from '@/lib/customerId';
 import { formatDate } from '@/lib/formatters';
 import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, rewardsReady, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
@@ -17,11 +18,17 @@ import TodayGold from './TodayGold';
 export default function SukiTab({ searchQuery, onSearchChange }: { searchQuery: string; onSearchChange: (q: string) => void }) {
   const suki = useSuki();
   const [view, setView] = useState<'cards' | 'rules'>('cards');
-  if (!suki) return null;
+  if (!suki) return <TurnOn />;
   return (
     <div className="min-h-screen bg-background pb-24">
       <TabHeader title="Suki Cards" subtitle="Stamps, rewards and reseller rate" searchQuery={searchQuery} onSearchChange={onSearchChange} />
       <div className="px-3 sm:px-4 pt-4 space-y-4 max-w-6xl mx-auto">
+        {suki.loadError && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm">
+            <p className="flex-1 basis-60">The suki cards could not be loaded, so the stamps below may be wrong. {suki.loadError}</p>
+            <Button size="sm" variant="outline" onClick={suki.reload}>Try again</Button>
+          </div>
+        )}
         <TodayGold ctx={suki} />
         <div className="flex flex-wrap gap-2 justify-between">
           <div className="flex rounded-full border border-border bg-secondary/30 p-0.5" role="tablist" aria-label="Suki view">
@@ -33,6 +40,28 @@ export default function SukiTab({ searchQuery, onSearchChange }: { searchQuery: 
         </div>
         {view === 'rules' && suki.can.superAdmin ? <Rules ctx={suki} /> : <Cards ctx={suki} query={searchQuery} />}
       </div>
+    </div>
+  );
+}
+
+/** The tab is off for this shop. Only a super admin or developer gets here: everyone else doesn't see the tab. */
+function TurnOn() {
+  const [busy, setBusy] = useState(false);
+  const turnOn = async () => {
+    setBusy(true);
+    try {
+      // Read fresh, so tab changes made on another PC are kept.
+      const { config } = await getTabConfig();
+      const saved = config ? JSON.parse(config) : {};
+      await saveTabConfig({ config: JSON.stringify({ ...saved, overrides: { ...saved.overrides, suki: { ...saved.overrides?.suki, visible: true } } }) });
+      window.location.reload();
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Not saved. Try again.'); setBusy(false); }
+  };
+  return (
+    <div className="px-4 py-16 max-w-md mx-auto text-center space-y-4">
+      <h1 className="font-cinzel text-xl text-primary">Suki Cards is off</h1>
+      <p className="text-sm text-muted-foreground">Turn it on to give stamps, make cards and add walk-ins for this shop. Your staff will see the tab too. No stamps count until you set a start date in Rules.</p>
+      <Button onClick={turnOn} disabled={busy}>{busy ? 'Turning on…' : 'Turn on Suki Cards'}</Button>
     </div>
   );
 }
