@@ -1,6 +1,6 @@
-"use client";
-
 /**
+ * Plain module (no "use client"): server actions call it too.
+ *
  * Per-tenant BUSINESS / INDUSTRY config — makes the app an all-in-one tracker
  * rather than jewellery-only. The key switch is the pricing MODE:
  *
