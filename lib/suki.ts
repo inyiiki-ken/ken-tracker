@@ -9,6 +9,7 @@
 import type { DatabaseRowType } from '@/types';
 import { customerKey } from '@/lib/customerId';
 import { dayKey } from '@/lib/fulfilment';
+import { formatDate } from '@/lib/formatters';
 import { isPerPiece } from '@/lib/calculations';
 import { metalOf } from '@/lib/metal';
 import { karatOf, type ResellerKarat } from '@/lib/resellers';
@@ -35,8 +36,8 @@ export interface SukiConfig {
   idPrefix: string;
   /** Remind when a suki reseller has no purchase for this many months. */
   months: number;
-  /** Making charge per gram for suki resellers. */
-  mc: Record<ResellerKarat, number>;
+  /** Making charge per gram for suki resellers. 24K empty = the price is typed by hand. */
+  mc: Record<ResellerKarat, number> & { '24K'?: number | null };
   messages: Record<MsgKey, string>;
 }
 
@@ -235,6 +236,8 @@ export function gainedBy(rows: DatabaseRowType[], s: SukiState, cfg: SukiConfig,
   return Math.max(0, s.count - countLines(s.lines.map(l => (l.gold && l.day === day ? { ...l, n: without } : l))));
 }
 
+export const startsText = (cfg: SukiConfig) => `The suki card starts on ${formatDate(cfg.start)}. Sales before that day give no stamps.`;
+
 /** Why these items give no stamps, or ''. */
 export function noStampReason(rows: DatabaseRowType[], s: SukiState | undefined, cfg: SukiConfig, day: string): string {
   if (s?.reseller) return 'Reseller. No stamps and no card.';
@@ -243,7 +246,7 @@ export function noStampReason(rows: DatabaseRowType[], s: SukiState | undefined,
     return rows.some(r => isPerPiece(r) && metalOf(r) === 'gold') ? 'Per piece, no weight typed. No stamps.' : 'No gold jewellery here. No stamps.';
   }
   if (!cfg.start) return 'Suki card has no start date yet. Set it in Suki cards, Rules.';
-  if (day < cfg.start) return 'The suki card has not started yet.';
+  if (day < cfg.start) return startsText(cfg);
   return '';
 }
 
@@ -303,11 +306,24 @@ export function nextSukiId(cards: SukiCard[], prefix: string): string {
   return `${prefix || 'CR'}-${String(max + 1).padStart(4, '0')}`;
 }
 
-/** Suki reseller price per gram: that day's gold rate + making charge. 0 when it can't be worked out. */
-export function sukiRate(category: string, goldRate: number, cfg: SukiConfig): number {
-  const k = karatOf(category);
-  if (!k || k === 'PC' || !(goldRate > 0)) return 0;
-  return r2(goldRate + (cfg.mc[k] || 0));
+export type SukiType = ResellerKarat | '24K';
+type Priced = Pick<DatabaseRowType, 'category' | 'tog'>;
+
+/** Which making charge an item gets, or null when its price is typed by hand (per piece, 21K, 22K, 24K without a charge). */
+export function sukiType(item: Priced, cfg: SukiConfig): SukiType | null {
+  const cat = String(item.category ?? '');
+  const k = karatOf(cat);
+  if (k === 'PC') return null;
+  const carat = /(\d\d)\s*K/i.exec(String(item.tog ?? ''))?.[1] ?? (/24\s*K|GOLD\s*BAR/i.test(cat) ? '24' : '18');
+  if (carat === '24') return cfg.mc['24K'] == null ? null : '24K';
+  return carat === '18' ? k : null;
+}
+
+/** Suki reseller price per gram: the gold rate of the item's own carat + making charge. SP and EF are 18K. 0 when it can't be worked out. */
+export function sukiRate(item: Priced, [, k18, k24]: readonly [string, number, number], cfg: SukiConfig): number {
+  const k = sukiType(item, cfg);
+  const gold = k === '24K' ? k24 : k18;
+  return k && gold > 0 ? r2(gold + (cfg.mc[k] || 0)) : 0;
 }
 
 /** WhatsApp number: digits with country code, or ''. UAE numbers may be typed as 05X. */

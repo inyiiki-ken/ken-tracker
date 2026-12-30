@@ -11,9 +11,9 @@ import { profileFor } from '@/lib/customerMemory';
 import { useCustomerMemory } from '@/lib/useCustomerMemory';
 import { DATA_CHANGED_EVENT } from '@/lib/useLiveSync';
 import { todayLocalISO } from '@/lib/businessConfig';
-import { RATES_CHANGED_EVENT, goldRateSetFor } from '@/lib/ratesStore';
+import { RATES_CHANGED_EVENT, goldTimesFor, type GoldTime } from '@/lib/ratesStore';
 import {
-  buildSuki, calcStamps, calcText, gainedBy, noStampReason, parseSukiConfig, rewardsReady, sukiKeyOf, sukiRate, sumSukiGrams, takenDay, MAX_STAMPS,
+  buildSuki, calcStamps, calcText, gainedBy, noStampReason, parseSukiConfig, rewardsReady, sukiKeyOf, sukiRate, sukiType, sumSukiGrams, takenDay, MAX_STAMPS,
   type MsgKey, type SukiCard, type SukiConfig, type SukiState,
 } from '@/lib/suki';
 import SukiDialogs, { type SukiWin } from './SukiDialogs';
@@ -24,20 +24,28 @@ export interface SukiCtx {
   states: Map<string, SukiState>;
   records: DatabaseRowType[];
   today: string;
-  /** Today's gold rate, 0 until someone typed it today. */
+  /** The gold rate now (newest typed today): 18K and 24K, 0 until someone typed it today. */
   goldToday: number;
+  gold24Today: number;
   /** The customer's private card link, '' until their card is made. */
   linkOf: (s: SukiState) => string;
   can: { staff: boolean; admin: boolean; superAdmin: boolean };
   stateOf: (r: Pick<DatabaseRowType, 'customerId' | 'minerName'>) => SukiState | undefined;
   byName: (name: string) => SukiState | undefined;
-  /** Suki reseller price per gram for a type on a day; 0 when that day's gold rate isn't typed. */
-  rateOn: (category: string, day: string) => number;
+  /** Suki reseller price per gram for an item on a day, at the newest rate of that day; 0 when that rate isn't typed. */
+  rateOn: (item: Pick<DatabaseRowType, 'category' | 'tog'>, day: string) => number;
+  /** The same for every rate typed that day, oldest first. */
+  ratesOn: (item: Pick<DatabaseRowType, 'category' | 'tog'>, day: string) => { at: string; rate: number }[];
+  /** "18K AED 404 · SP AED 409 · …" at the rate now. */
+  rateLine: string;
   open: (w: SukiWin | null) => void;
   /** Call after items were marked Picked Up (or a walk-in was saved). */
   afterTaken: (ids: number[], opts?: { invoice?: boolean }) => void;
   change: (s: Pick<SukiState, 'key' | 'name'>, op: SukiOp) => Promise<SukiCard | null>;
   saveConfig: (cfg: SukiConfig) => Promise<boolean>;
+  /** Why the cards couldn't be read, or ''. */
+  loadError: string;
+  reload: () => void;
   onRefresh: () => Promise<void> | void;
   onUpdate: (rowId: number, fields: Partial<DatabaseRowType>) => Promise<void>;
   numberInvoice: (rows: DatabaseRowType[]) => Promise<void>;
@@ -62,6 +70,7 @@ interface Props {
 }
 
 const NONE: DatabaseRowType[] = [];
+const NO_GOLD: GoldTime = ['', 0, 0];
 
 export function SukiProvider(props: Props) {
   return props.on ? <Active {...props} /> : <Ctx.Provider value={null}>{props.children}</Ctx.Provider>;
@@ -69,6 +78,7 @@ export function SukiProvider(props: Props) {
 
 function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, takenRef, children }: Props) {
   const [data, setData] = useState<{ cfg: SukiConfig; cards: SukiCard[]; linkBase: string } | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [win, setWin] = useState<SukiWin | null>(null);
   const [queue, setQueue] = useState<SukiWin[]>([]);
   const [, setRatesV] = useState(0);
@@ -77,7 +87,11 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
     try {
       const res = await getSuki();
       setData(res && { cfg: parseSukiConfig(res.config), cards: res.cards, linkBase: res.linkBase });
-    } catch (e) { console.error('Suki cards could not be loaded:', e); }
+      setLoadError('');
+    } catch (e) {
+      console.error('Suki cards could not be loaded:', e);
+      setLoadError('Check the internet, then tap Try again.');
+    }
   }, []);
   useEffect(() => {
     void reload();
@@ -139,7 +153,8 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
       if (gained > 0) next.push({ t: s.card?.createdAt ? 'msg' : 'make', key, k: messageFor(s, c), gained, rows });
       else {
         if (unpaid) toast.message(`${s.name}: stamps wait until this is fully paid.`);
-        else if (!why) { const x = calcText(calcStamps(0, s, c, day)); toast.message(`${s.name}: ${s.gramsByDay[day] ?? adding} g today, ${x.gain}. ${x.rest}`); }
+        else if (why) { if (invoice || (c.start && day < c.start)) toast.message(`${s.name}: ${why}`, { duration: 8000 }); }
+        else { const x = calcText(calcStamps(0, s, c, day)); toast.message(`${s.name}: ${s.gramsByDay[day] ?? adding} g today, ${x.gain}. ${x.rest}`); }
         if (invoice) next.push({ t: 'inv', rows });
       }
     }
@@ -194,13 +209,17 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
   const close = useCallback(() => { setWin(queue[0] ?? null); setQueue(q => q.slice(1)); }, [queue]);
   const open = useCallback((w: SukiWin | null) => { if (w) setWin(w); else close(); }, [close]);
 
+  const now = goldTimesFor(today).at(-1) ?? NO_GOLD;
   const value: SukiCtx = {
+    loadError, reload: () => { void reload(); },
     cfg, cards, states, records, today, can, open, afterTaken, change, saveConfig, onRefresh, onUpdate, numberInvoice, userEmail,
-    goldToday: goldRateSetFor(today),
+    goldToday: now[1], gold24Today: now[2],
     linkOf: s => (data?.linkBase && s.card?.links?.[0] ? data.linkBase + s.card.links[0] : ''),
     stateOf: r => states.get(sukiKeyOf(r)) ?? names.get(customerKey(r.minerName ?? '')),
     byName: n => names.get(customerKey(n)),
-    rateOn: (category, day) => sukiRate(category, goldRateSetFor(day), cfg),
+    rateOn: (item, day) => sukiRate(item, goldTimesFor(day).at(-1) ?? NO_GOLD, cfg),
+    ratesOn: (item, day) => goldTimesFor(day).map(g => ({ at: g[0], rate: sukiRate(item, g, cfg) })).filter(x => x.rate > 0),
+    rateLine: (['18K', 'SP', 'EF', '24K'] as const).filter(k => sukiType({ category: k }, cfg)).map(k => { const v = sukiRate({ category: k }, now, cfg); return v ? `${k} AED ${v}` : `${k} waiting for its gold rate`; }).join(' · '),
   };
   return (
     <Ctx.Provider value={value}>

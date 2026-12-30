@@ -12,6 +12,11 @@
  * automatically for all future dates until you change it again.
  */
 
+import { getTimezoneOffsetMs, todayLocalISO } from '@/lib/businessConfig';
+
+/** One typed gold rate: time on the business's clock ("14:05", '' = unknown), 18K rate, 24K rate (0 = not typed). */
+export type GoldTime = [at: string, k18: number, k24: number];
+
 export interface RateSnapshot {
   phpRate: number;
   silverSellRate: number;
@@ -21,8 +26,10 @@ export interface RateSnapshot {
   silverRetailRate: number;
   /** Gold rate per gram (AED). 0 = not set. Only used by tenants whose rate
    *  metal is "gold" or "both" (see getRateMetal) — silver-only tenants never
-   *  see or use it, so their math is unchanged. */
+   *  see or use it, so their math is unchanged. The newest 18K rate of the day. */
   goldRate: number;
+  /** Every gold rate typed for this day, oldest first (the rate moves during the day). */
+  gold?: GoldTime[];
 }
 
 /** Which metal(s) this customer's Daily/Sticky rate is for. Per tenant. */
@@ -147,11 +154,18 @@ function normalizeDate(date: string): string {
 const KEY = (date: string) => `rates_${normalizeDate(date)}`;
 const LOCK_KEY = (date: string) => `rates_lock_${normalizeDate(date)}`;
 
+const cleanGold = (v: unknown): GoldTime[] => (Array.isArray(v) ? v.filter(x => Array.isArray(x) && Number(x[1]) > 0).map(x => [String(x[0] ?? ''), Number(x[1]), Number(x[2]) || 0]) : []);
+function storedGold(date: string): GoldTime[] {
+  try { return cleanGold(JSON.parse(localStorage.getItem(KEY(date)) || '{}').gold); } catch { return []; }
+}
+
 /** Save a full rate snapshot for a specific date (any date format accepted). */
 export function saveRatesForDate(date: string, rates: RateSnapshot): void {
   if (!date) return;
   try {
-    localStorage.setItem(KEY(date), JSON.stringify(rates));
+    // Callers that only change other rates must not drop the day's gold rates.
+    const gold = rates.gold ?? storedGold(date);
+    localStorage.setItem(KEY(date), JSON.stringify({ ...rates, gold: gold.length ? gold : undefined }));
   } catch (e) {
     console.error('ratesStore: failed to save', e);
   }
@@ -202,9 +216,36 @@ export function getRatesForDate(date: string): RateSnapshot {
   return getStickyRates();
 }
 
-/** Gold rate typed for exactly this day (saved and locked), or 0. Never yesterday's or the default rate. */
-export function goldRateSetFor(date: string): number {
-  return isRateLockedForDate(date) ? getRatesForDate(date).goldRate || 0 : 0;
+/** Gold rates typed for exactly this day, oldest first. Never yesterday's or the default rate. */
+export function goldTimesFor(date: string): GoldTime[] {
+  const list = storedGold(date);
+  if (list.length) return list;
+  // Days saved before the app kept every rate: one rate, once locked.
+  const one = isRateLockedForDate(date) ? getRatesForDate(date).goldRate || 0 : 0;
+  return one ? [['', one, 0]] : [];
+}
+
+/** Replace a day's gold rates; the last one is the rate in use. */
+export function setGoldTimes(date: string, list: GoldTime[]): void {
+  const last = list.at(-1);
+  if (!last) return;
+  saveRatesForDate(date, { ...getRatesForDate(date), goldRate: last[1], gold: list });
+  lockRatesForDate(date);
+}
+
+/** Type a gold rate: the earlier ones of the day stay, with their time. */
+export function addGoldRate(date: string, k18: number, k24: number): void {
+  const at = normalizeDate(date) === todayLocalISO() ? new Date(Date.now() + getTimezoneOffsetMs()).toISOString().slice(11, 16) : '';
+  const list = goldTimesFor(date);
+  const last = list.at(-1);
+  if (last && last[1] === k18 && last[2] === k24) { setGoldTimes(date, list); return; }
+  setGoldTimes(date, [...list.filter(x => !at || x[0] !== at), [at, k18, k24]]);
+}
+
+/** "14:05" as "2:05 PM". */
+export function clock12(at: string): string {
+  const [h, m] = at.split(':').map(Number);
+  return at ? `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}` : '';
 }
 
 /** Returns true only if a snapshot was explicitly saved for this date (not just defaults). */
@@ -280,6 +321,7 @@ export interface RatesConfig {
 /** Serialize current localStorage rates state into a config blob for backend storage. */
 export function serializeRatesConfig(): string {
   const config: RatesConfig = { metal: getRateMetal(), sticky: getStickyRates(), dates: {} };
+  const monthAgo = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (!k) continue;
@@ -287,6 +329,8 @@ export function serializeRatesConfig(): string {
       const dateKey = k.replace('rates_', '');
       try {
         const rates = JSON.parse(localStorage.getItem(k) || '') as Partial<RateSnapshot>;
+        // One sheet cell holds all days: older days keep only their last gold rate.
+        if (rates.gold && dateKey < monthAgo) rates.gold = rates.gold.slice(-1);
         const locked = localStorage.getItem(`rates_lock_${dateKey}`) === 'true';
         config.dates![dateKey] = { rates, locked };
       } catch { /* skip */ }
@@ -325,6 +369,7 @@ export function applyRatesConfig(configJson: string): void {
           silverBrandedCostRate: entry.rates.silverBrandedCostRate ?? existing.silverBrandedCostRate,
           silverRetailRate: retail,
           goldRate: num((entry.rates as any).goldRate, existing.goldRate),
+          gold: cleanGold(entry.rates.gold),
         });
         if (entry.locked) {
           lockRatesForDate(dateKey);

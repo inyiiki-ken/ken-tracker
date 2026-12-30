@@ -1033,7 +1033,7 @@ export async function undoLastImport(
 // with the JSON blob stored in the masterlistFile column.
 
 /** Crown's cost rates and gold rate — never sent to a liver (her browser only needs the sell side). */
-const LIVER_HIDDEN_RATES = ["silverCostRate", "silverBrandedCostRate", "goldRate"] as const;
+const LIVER_HIDDEN_RATES = ["silverCostRate", "silverBrandedCostRate", "goldRate", "gold"] as const;
 
 function withoutCostRates(json: string): string {
   if (!json) return json;
