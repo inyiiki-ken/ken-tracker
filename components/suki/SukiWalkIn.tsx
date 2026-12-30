@@ -152,7 +152,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
     <Dialog open onOpenChange={o => { if (!o && !busy) onClose(); }}>
       <DialogContent className="max-w-2xl w-[calc(100vw-1.5rem)] rounded-lg bg-card border-border max-h-[92dvh] p-4 sm:p-6" aria-describedby={undefined}>
         <DialogHeader><DialogTitle className="font-cinzel text-primary text-left">New walk-in</DialogTitle></DialogHeader>
-        <TodayGold ctx={ctx} />
+        <TodayGold ctx={ctx} counter />
         <form onSubmit={save} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>

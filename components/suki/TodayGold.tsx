@@ -14,7 +14,7 @@ import type { SukiCtx } from './SukiProvider';
 const text = (k18: number, k24: number) => `18K AED ${k18}${k24 ? ` · 24K AED ${k24}` : ''}`;
 
 /** Today's gold rates. The rate moves during the day, so each one is kept with its time and the newest is used. Same rate as Admin's Daily Rates. */
-export default function TodayGold({ ctx }: { ctx: SukiCtx }) {
+export default function TodayGold({ ctx, counter }: { ctx: SukiCtx; /** At the counter a customer may see the screen: no reseller prices. */ counter?: boolean }) {
   const { goldToday, gold24Today, today, can } = ctx;
   const [edit, setEdit] = useState(false);
   const [k18, setK18] = useState('');
@@ -63,7 +63,7 @@ export default function TodayGold({ ctx }: { ctx: SukiCtx }) {
           <p className="flex-1 basis-60 leading-6">Gold rate now{at && ` (since ${at})`}: <b className="text-primary">{text(goldToday, gold24Today)}</b></p>
           {can.superAdmin && <Button type="button" size="sm" variant="outline" onClick={() => { setK18(String(goldToday)); setK24(gold24Today ? String(gold24Today) : ''); setEdit(true); }}>Rate changed</Button>}
         </div>
-        <p className="text-xs text-muted-foreground">Suki reseller per gram: {ctx.rateLine}</p>
+        {!counter && <p className="text-xs text-muted-foreground">Suki reseller per gram: {ctx.rateLine}</p>}
       </>) : <p>Today’s gold rate is not typed yet. Ask a super admin to type it, so suki reseller prices can be worked out.</p>}
       {times.length > 1 && (
         <ul aria-label="Earlier gold rates today" className="flex flex-wrap gap-2 text-xs text-muted-foreground">
