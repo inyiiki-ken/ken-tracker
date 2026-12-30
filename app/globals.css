@@ -619,3 +619,42 @@ html[data-ui="modern"] *::-webkit-scrollbar-thumb { border-radius: 999px; border
 @media (prefers-reduced-motion: reduce) {
   .kt-qf, .kt-qf-overlay { animation: none !important; }
 }
+
+/* ── Suki card (components/suki) ───────────────────────────────────────── */
+.suki-card { position: relative; overflow: hidden; border-radius: 16px; background: #050505; border: 1px solid #6b5d1c; padding: 16px 18px 14px; color: #fff; width: 100%; max-width: 420px; margin-inline: auto; }
+.suki-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 5px; background: linear-gradient(135deg, #c9a227, #ffd700 38%, #cebf6d 65%, #a47e1b); }
+.suki-top { display: flex; align-items: center; gap: 12px; }
+.suki-top img { width: 58px; height: 58px; border-radius: 50%; object-fit: cover; flex: none; }
+.suki-name { flex: 1; min-width: 0; font-family: var(--font-cinzel), Georgia, serif; font-weight: 600; font-size: 18px; line-height: 1.2; color: #f3d878; overflow-wrap: anywhere; }
+.suki-name small, .suki-n small { display: block; font: 13px/1.4 var(--font-lato), system-ui, sans-serif; color: #d8d2b8; }
+.suki-n { text-align: right; font-family: var(--font-cinzel), Georgia, serif; font-weight: 600; font-size: 28px; line-height: 1; color: #ffd700; }
+.suki-slots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; margin: 14px 0 12px; }
+.suki-slot { position: relative; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed #7a6a2b; color: #b9a65a; font-family: var(--font-cinzel), Georgia, serif; font-weight: 600; font-size: 16px; }
+.suki-slot[data-reward] { border: 2px solid #d9b400; color: #ffd700; }
+.suki-slot[data-on] { border: 0; background: radial-gradient(circle at 35% 28%, #fff3b0, #ffd700 32%, #c9a227 68%, #8a6812); box-shadow: inset 0 0 0 3px #a47e1b, inset 0 0 0 4.5px #ffe98a; }
+.suki-slot > svg { width: 58%; height: auto; fill: #3a2a02; }
+.suki-gift { position: absolute; right: -3px; bottom: -3px; width: 21px; height: 21px; border-radius: 50%; background: #1fb6a6; display: grid; place-items: center; }
+.suki-gift svg { width: 12px; height: 12px; fill: #04211e; }
+.suki-foot { display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; line-height: 1.4; color: #d8d2b8; }
+.suki-foot b { color: #ffd700; }
+.suki-foot > svg { width: 76px; height: 76px; flex: none; }
+.suki-card[data-print] { background: #fff; color: #151413; border-color: #a47e1b; }
+.suki-card[data-print] :is(.suki-name, .suki-n, .suki-slot:not([data-on])) { color: #7a5c0a; }
+.suki-card[data-print] :is(small, .suki-foot) { color: #4a4536; }
+.suki-card[data-print] .suki-foot b { color: #151413; }
+
+/* The customer's own card page (app/card). */
+.suki-page { box-sizing: border-box; min-height: 100dvh; padding: 28px 16px; background: #0b0a09; color: #f4efdc; font-family: var(--font-lato), system-ui, sans-serif; }
+.suki-page > * { width: 100%; max-width: 420px; margin-inline: auto; }
+.suki-page :is(h1, h2) { font-family: var(--font-cinzel), Georgia, serif; font-weight: 600; color: #f3d878; }
+.suki-page h1 { font-size: 22px; margin-block: 24vh 8px; }
+.suki-page h2 { font-size: 16px; margin-top: 26px; }
+.suki-page p { font-size: 15px; line-height: 1.5; }
+.suki-page .suki-say { margin-top: 16px; }
+.suki-page ul { list-style: none; padding: 0; margin-top: 6px; }
+.suki-page li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-bottom: 1px solid #2c281d; font-size: 15px; }
+.suki-page li b { display: block; font-size: 13px; font-weight: 400; color: #b9ae87; }
+.suki-page li i { flex: none; max-width: 45%; text-align: right; font-style: normal; font-size: 13px; color: #b9ae87; }
+.suki-page li i[data-ok] { color: #ffd700; }
+.suki-page footer { margin-top: 26px; font-size: 13px; line-height: 1.6; color: #b9ae87; }
+.suki-page footer span { display: block; }

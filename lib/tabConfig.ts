@@ -18,10 +18,11 @@ export type ConfigurableTabKey =
   | "liver"
   | "purchasing"
   | "invoicing"
-  | "livesellers";
+  | "livesellers"
+  | "suki";
 
 export const CONFIGURABLE_TAB_KEYS: ConfigurableTabKey[] = [
-  "admin", "dispatch", "accounts", "bossing", "liver", "purchasing", "invoicing", "livesellers",
+  "admin", "dispatch", "accounts", "bossing", "liver", "purchasing", "invoicing", "livesellers", "suki",
 ];
 
 /**
@@ -29,7 +30,7 @@ export const CONFIGURABLE_TAB_KEYS: ConfigurableTabKey[] = [
  * New optional features ship this way so enabling one for a customer never
  * changes what the other customers see.
  */
-export const OPT_IN_TAB_KEYS: ConfigurableTabKey[] = ["livesellers"];
+export const OPT_IN_TAB_KEYS: ConfigurableTabKey[] = ["livesellers", "suki"];
 
 export function isOptInTab(key: string): boolean {
   return OPT_IN_TAB_KEYS.includes(key as ConfigurableTabKey);
@@ -44,6 +45,7 @@ export const DEFAULT_TAB_LABELS: Record<ConfigurableTabKey, string> = {
   purchasing: "Purchasing",
   invoicing: "Invoicing",
   livesellers: "Live Sellers",
+  suki: "Suki Cards",
 };
 
 export interface TabOverride {

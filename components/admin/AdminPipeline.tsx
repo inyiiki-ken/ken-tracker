@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, Layout, Plus, Calendar, Clock, ShieldCheck, BarChart2, Merge, AlertTriangle, Package, Download, ListChecks, Users, Inbox, Rows3 } from 'lucide-react';
+import { ChevronDown, Layout, Plus, Calendar, Clock, ShieldCheck, BarChart2, Merge, AlertTriangle, Package, Download, ListChecks, Users, Inbox, Rows3, Store } from 'lucide-react';
 import { TabProps, DatabaseRowType } from '@/types';
 import { applySearch, groupByMiner, groupByMinerName, formatDate } from '@/lib/formatters';
 import { isOverdue } from '@/lib/calculations';
 import { todayLocalISO } from '@/lib/businessConfig';
 import { adminBucket, adminPageName, groupByDay, UNKNOWN_DATE, type AdminBucket } from '@/lib/adminBuckets';
+import { useSuki } from '@/components/suki/SukiProvider';
 import TabHeader from '@/components/TabHeader';
 import AdminClientCard from './AdminClientCard';
 import ReviewChasingCard from './ReviewChasingCard';
@@ -35,6 +36,7 @@ const TONES = {
 type Tone = keyof typeof TONES;
 
 export default function AdminPipeline({ records, searchQuery, onSearchChange, onUpdate, onBulkUpdate, userEmail, userFirstName, onRefresh }: TabProps) {
+  const suki = useSuki();
   // Prefer this customer's own uploaded template (Settings → Masterlist
   // Template), which preserves their exact styling. Otherwise build a blank one
   // from THIS customer's import mapping and DATA'S lists. Never a file bundled
@@ -386,7 +388,12 @@ export default function AdminPipeline({ records, searchQuery, onSearchChange, on
             <Button variant="outline" onClick={() => setShowMergeModal(true)} className="border-border text-xs h-9 px-2 sm:px-4">
               <Merge className="h-4 w-4 mr-1 sm:mr-1.5 shrink-0" /> <span className="truncate">Merge<span className="hidden sm:inline"> Clients</span></span>
             </Button>
-            <Button onClick={() => setShowAddModal(true)} className="text-xs h-9 px-2 sm:px-4 shadow-sm font-cinzel uppercase tracking-wider">
+            {suki && (
+              <Button variant="outline" onClick={() => suki.open({ t: 'walk' })} className="border-primary/50 text-primary text-xs h-9 px-2 sm:px-4">
+                <Store className="h-4 w-4 mr-1 sm:mr-1.5 shrink-0" /> <span className="truncate">New walk-in</span>
+              </Button>
+            )}
+            <Button onClick={() => setShowAddModal(true)} className={`text-xs h-9 px-2 sm:px-4 shadow-sm font-cinzel uppercase tracking-wider ${suki ? 'col-span-2' : ''}`}>
               <Plus className="h-4 w-4 mr-1 sm:mr-1.5 shrink-0" /> <span className="truncate">Add Client</span>
             </Button>
           </div>

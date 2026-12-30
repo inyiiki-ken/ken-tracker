@@ -5,6 +5,8 @@ import { Phone, User } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import StatusBadge from '@/components/StatusBadge';
 import type { DatabaseRowType } from '@/types';
+import { useSuki } from '@/components/suki/SukiProvider';
+import { SukiBadge } from '@/components/suki/SukiBits';
 import type { ClientMilestone } from '@/lib/milestones';
 import { computeClientMilestones, getMilestoneBadge } from '@/lib/milestones';
 import { customerKey, gramsLabel, gramsTotalLabel } from '@/lib/calculations';
@@ -65,7 +67,8 @@ export default function LiverCustomerSheet({ customer, rows, clientMilestones, r
     if (clientMilestones) return clientMilestones.get(customerId);
     return boughtElsewhere ? undefined : computeClientMilestones(items).get(customerId);
   }, [clientMilestones, customerId, boughtElsewhere, items]);
-  const badge = milestone ? getMilestoneBadge(milestone.qualifyingCount) : null;
+  const suki = useSuki();
+  const badge = milestone && !suki ? getMilestoneBadge(milestone.qualifyingCount) : null;
 
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose(); }}>
@@ -79,6 +82,7 @@ export default function LiverCustomerSheet({ customer, rows, clientMilestones, r
           <div className="space-y-3 text-sm">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>{live.length} item{live.length !== 1 ? 's' : ''} · {gramsTotalLabel(live)}</span>
+              {items[0] && <SukiBadge record={items[0]} className="!text-xs !px-2" />}
               {badge && <span className="rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-warning font-semibold">{badge}</span>}
             </div>
 

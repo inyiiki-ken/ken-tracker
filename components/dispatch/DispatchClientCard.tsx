@@ -25,6 +25,8 @@ import StatusBadge from '@/components/StatusBadge';
 import InvoiceModal from '@/components/InvoiceModal';
 import CustomerHistoryModal from '@/components/CustomerHistoryModal';
 import SplitItemDialog from '@/components/SplitItemDialog';
+import { useSuki } from '@/components/suki/SukiProvider';
+import { SukiBadge, SukiPickupHint } from '@/components/suki/SukiBits';
 import type { CardMoney } from '@/lib/cardMoney';
 import type { ConfirmSameCustomer } from '@/components/SameCustomerCheck';
 import { computeClientMilestones, getMilestoneAlert, getMilestoneBadge, ClientMilestone } from '@/lib/milestones';
@@ -435,8 +437,10 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
     const milestones = computeClientMilestones(allRecords);
     return milestones.get(customerId) ?? null;
   }, [first?.customerId, allRecords, clientMilestones]);
-  const milestoneAlert = clientMilestone ? getMilestoneAlert(clientMilestone.qualifyingCount) : null;
-  const milestoneBadge = clientMilestone ? getMilestoneBadge(clientMilestone.qualifyingCount) : null;
+  // The suki card replaces the old milestone gifts.
+  const suki = useSuki();
+  const milestoneAlert = clientMilestone && !suki ? getMilestoneAlert(clientMilestone.qualifyingCount) : null;
+  const milestoneBadge = clientMilestone && !suki ? getMilestoneBadge(clientMilestone.qualifyingCount) : null;
 
   const handleStatusChange = async (record: DatabaseRowType, newStatus: string) => {
     setResetKeys(prev => ({ ...prev, [record.id]: (prev[record.id] || 0) + 1 }));
@@ -550,6 +554,7 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
                 {first?.customerId && (
                   <button className="shrink-0 text-muted-foreground hover:text-primary transition-colors" title="View Lifetime History" onClick={e => { e.stopPropagation(); setShowHistory(true); }}><History className="h-3.5 w-3.5" /></button>
                 )}
+                {first && <SukiBadge record={first} />}
                 {milestoneBadge && (
                   <span className="text-[10px] font-bold bg-warning/20 text-warning px-1.5 py-0.5 rounded-full">{milestoneBadge}</span>
                 )}
@@ -597,6 +602,7 @@ function DispatchClientCard({ minerName, records, allRecords, onUpdate, userEmai
               <p className="text-xs font-bold text-warning">{milestoneAlert}</p>
             </div>
           )}
+          {suki && first && orderBox(first) === 'pickup' && <SukiPickupHint records={records} />}
           {/* Newest first, under one divider per order date, so an item is easy to find. */}
           {itemsByDay.map(([day, items]) => (
             <div key={day}>

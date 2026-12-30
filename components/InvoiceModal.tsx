@@ -329,7 +329,7 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
                   onClick={() => setTab(t.key)}
                   className={`px-3 py-1 text-xs font-cinzel uppercase transition-colors ${
                     tab === t.key
-                      ? 'border-b-2 border-primary text-primary bg-accent'
+                      ? 'border-b-2 border-primary text-primary bg-primary/10'
                       : 'text-muted-foreground hover:text-primary'
                   }`}
                   style={{ letterSpacing: '0.1em' }}

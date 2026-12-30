@@ -9,6 +9,7 @@ import type { DatabaseRowType } from '@/types';
 import { normalizeMinerName, formatDateShort } from '@/lib/formatters';
 import { calcItemPriceAED, gramsLabel, parseDateRobust } from '@/lib/calculations';
 import { boxFromStatus, boxLabel, isStillWithAdmin, orderBox } from '@/lib/fulfilment';
+import { SukiBadge } from '@/components/suki/SukiBits';
 import StatusBadge from '@/components/StatusBadge';
 
 export interface QuickFindTab<K extends string> {
@@ -376,6 +377,7 @@ function CustomerPanel<K extends string>({ c, restricted, jumpTabs, onJump, onCo
             <div className="flex items-center gap-1.5">
               <h2 className="text-lg font-semibold truncate">{c.name}</h2>
               <button onClick={() => onCopy(c.name, 'Name')} className="p-1 rounded hover:bg-accent text-muted-foreground" title="Copy name"><Copy className="h-3.5 w-3.5" /></button>
+              {c.items[0] && <SukiBadge record={c.items[0]} />}
             </div>
             <p className="text-[12px] text-muted-foreground">
               {c.items.length} item{c.items.length === 1 ? '' : 's'} · {c.openCount} open

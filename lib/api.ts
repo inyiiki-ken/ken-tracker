@@ -126,3 +126,6 @@ export {
   importCustomerList,
   learnCustomerAlias,
 } from "./google-sheets/customerMemory";
+
+export { getSuki, saveSukiConfig, syncSukiCounts, updateSukiCard } from "./google-sheets/suki";
+export type { SukiOp } from "./google-sheets/suki";

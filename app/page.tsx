@@ -21,7 +21,7 @@ import { applyMasterlistMapping } from '@/lib/masterlistMapping';
 import { applyTabConfig, getTabLabel, isTabHidden, orderConfigurableKeys, CONFIGURABLE_TAB_KEYS, type ConfigurableTabKey } from '@/lib/tabConfig';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from 'sonner';
-import { Search, LogOut, Minimize2, Maximize2, Crown, LayoutDashboard, Truck, Calculator, BarChart2, Radio, ShoppingBag, FileText, Scale, Settings as SettingsIcon } from 'lucide-react';
+import { Search, LogOut, Minimize2, Maximize2, Crown, LayoutDashboard, Truck, Calculator, BarChart2, Radio, ShoppingBag, FileText, Scale, Stamp, Settings as SettingsIcon } from 'lucide-react';
 import { getMyContext } from '@/lib/tenancy';
 import type { MyContext } from '@/lib/tenancy-types';
 import GodModePanel from '@/components/godmode/GodModePanel';
@@ -54,22 +54,24 @@ import type { LucideIcon } from 'lucide-react';
 import { autoStageDates, fulfilmentStage } from '@/lib/fulfilment';
 import { shipmentIdentityFor } from '@/lib/calculations';
 import { liverKey } from '@/lib/pulloutRequests';
+import { SukiProvider } from '@/components/suki/SukiProvider';
+import SukiTab from '@/components/suki/SukiTab';
 import { useLiveSync } from '@/lib/useLiveSync';
 import { APP_VERSION } from '@/lib/appVersion';
-type TabKey = 'admin' | 'dispatch' | 'accounts' | 'bossing' | 'liver' | 'purchasing' | 'invoicing' | 'livesellers' | 'settings' | 'godmode';
+type TabKey = 'admin' | 'dispatch' | 'accounts' | 'bossing' | 'liver' | 'purchasing' | 'invoicing' | 'livesellers' | 'suki' | 'settings' | 'godmode';
 
 /** The tab a user lands on: the first of these they can see. */
-const DEFAULT_TAB_PRIORITY: TabKey[] = ['admin', 'dispatch', 'accounts', 'bossing', 'liver', 'purchasing', 'invoicing', 'livesellers'];
+const DEFAULT_TAB_PRIORITY: TabKey[] = ['admin', 'dispatch', 'accounts', 'bossing', 'liver', 'purchasing', 'invoicing', 'livesellers', 'suki'];
 
 function getVisibleTabs(roles: string[]): Set<TabKey> {
   if (roles.includes('super_admin')) {
-    return new Set<TabKey>(['admin', 'dispatch', 'accounts', 'bossing', 'liver', 'purchasing', 'invoicing', 'livesellers', 'settings']);
+    return new Set<TabKey>(['admin', 'dispatch', 'accounts', 'bossing', 'liver', 'purchasing', 'invoicing', 'livesellers', 'suki', 'settings']);
   }
   const visible = new Set<TabKey>();
-  if (roles.includes('admin')) { visible.add('admin'); visible.add('invoicing'); visible.add('livesellers'); }
+  if (roles.includes('admin')) { visible.add('admin'); visible.add('invoicing'); visible.add('livesellers'); visible.add('suki'); }
   if (roles.includes('livesellers')) visible.add('livesellers');
-  if (roles.includes('dispatch')) visible.add('dispatch');
-  if (roles.includes('accounts')) visible.add('accounts');
+  if (roles.includes('dispatch')) { visible.add('dispatch'); visible.add('suki'); }
+  if (roles.includes('accounts')) { visible.add('accounts'); visible.add('suki'); }
   if (roles.includes('bossing')) visible.add('bossing');
   if (roles.includes('liver')) visible.add('liver');
   if (roles.includes('purchasing')) visible.add('purchasing');
@@ -86,6 +88,8 @@ function clearedCancelReason(before: Partial<DatabaseRowType> | undefined, field
   const wasOut = fulfilmentStage(before?.status) === 'excluded';
   return wasOut && fulfilmentStage(fields.status) !== 'excluded' ? { cancelReason: '' } : {};
 }
+
+const isPickedUp = (status?: string) => /^picked ?up$/i.test((status ?? '').trim());
 
 /** Running inside the installed Ken Tracker (Electron), not a browser. */
 function isDesktopApp(): boolean {
@@ -109,7 +113,7 @@ function AppContent() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('admin');
   const [searchQueries, setSearchQueries] = useState<Record<TabKey, string>>({
-    admin: '', dispatch: '', accounts: '', bossing: '', liver: '', purchasing: '', invoicing: '', livesellers: '', settings: '', godmode: '',
+    admin: '', dispatch: '', accounts: '', bossing: '', liver: '', purchasing: '', invoicing: '', livesellers: '', suki: '', settings: '', godmode: '',
   });
   const [dynamicRoles, setDynamicRoles] = useState<any[] | null>(null);
   // "Find anything" (components/QuickFind): Ctrl/Cmd + K or "/" opens it anywhere.
@@ -168,6 +172,8 @@ function AppContent() {
   // Saves still going out from this device: live sync waits for them, so it
   // never shows the value from before a save that hasn't landed yet.
   const savingCount = useRef(0);
+  // Suki card: told when items are marked Picked Up (null when the customer doesn't use it).
+  const sukiTaken = useRef<((ids: number[]) => void) | null>(null);
 
   const fetchData = useCallback(async (quiet?: unknown) => {
     if (!user) return;
@@ -295,6 +301,7 @@ function AppContent() {
         fields: fields as Record<string, unknown>,
         existingRecord: existing as Record<string, unknown>,
       });
+      if (isPickedUp(fields.status)) sukiTaken.current?.([rowId]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Update failed');
       fetchData(true);
@@ -344,6 +351,8 @@ function AppContent() {
       for (let i = 0; i < keyed.length; i += CHUNK) {
         await bulkUpdateRecords({ updates: keyed.slice(i, i + CHUNK) });
       }
+      const picked = keyed.filter(k => isPickedUp(k.fields.status)).map(k => k.rowId);
+      if (picked.length) sukiTaken.current?.(picked);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Bulk update failed');
       fetchData(true);
@@ -429,6 +438,7 @@ function AppContent() {
     { key: 'purchasing', label: getTabLabel('purchasing'), Icon: ShoppingBag },
     { key: 'invoicing', label: getTabLabel('invoicing'), Icon: FileText },
     { key: 'livesellers', label: getTabLabel('livesellers'), Icon: Scale },
+    { key: 'suki', label: getTabLabel('suki'), Icon: Stamp },
     { key: 'settings', label: 'Settings', Icon: SettingsIcon },
   ];
 
@@ -469,7 +479,7 @@ function AppContent() {
   // Phones get the bottom tab bar instead of the top strip (2+ tabs only).
   const useBottomNav = visibleTabs.length > 1;
   // Tabs whose search box "Find anything" can fill with a customer's name.
-  const quickFindSearchable: TabKey[] = ['admin', 'dispatch', 'accounts', 'invoicing', 'bossing', ...((lockedLiverName || picksLiver) ? ['liver' as TabKey] : [])];
+  const quickFindSearchable: TabKey[] = ['admin', 'dispatch', 'accounts', 'invoicing', 'bossing', 'suki', ...((lockedLiverName || picksLiver) ? ['liver' as TabKey] : [])];
   const canQuickFind = visibleTabs.some(t => quickFindSearchable.includes(t.key));
   const quickFindJump = (tab: TabKey, query?: string) => {
     setActiveTab(tab);
@@ -478,6 +488,7 @@ function AppContent() {
   };
 
   return (
+    <SukiProvider on={!isTabHidden('suki')} records={paidRecords} roles={effectiveRoles} userEmail={user.email} onRefresh={() => fetchData(true)} onUpdate={handleUpdate} onBulkUpdate={handleBulkUpdate} takenRef={sukiTaken}>
     <div className="min-h-screen bg-background">
       {/* Header */}
       <div className="kt-appbar sticky top-0 z-40 border-b border-border bg-card">
@@ -646,6 +657,7 @@ function AppContent() {
       {shownTab === 'livesellers' && (devSeesAll || !isTabHidden('livesellers')) && (
         <LiveSellersTab records={records} onRecordsChanged={() => fetchData(true)} canEditSettings={effectiveRoles.includes('super_admin') || effectiveRoles.includes('admin')} />
       )}
+      {shownTab === 'suki' && <SukiTab searchQuery={searchQueries.suki} onSearchChange={handleSearchChange} />}
       {shownTab === 'settings' && <DesignSettings />}
       {shownTab === 'godmode' && <GodModePanel />}
 
@@ -663,6 +675,7 @@ function AppContent() {
 
       {useBottomNav && <BottomNav tabs={visibleTabs} active={shownTab} onSelect={setActiveTab} />}
     </div>
+    </SukiProvider>
   );
 }
 

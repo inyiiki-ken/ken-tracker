@@ -27,7 +27,7 @@ export default function PreviewAsUser({
         <select
           value={value ?? ""}
           onChange={(e) => onChange(e.target.value || null)}
-          className="h-7 pl-6 pr-2 text-[10px] bg-background border border-border rounded-md text-foreground max-w-[150px]"
+          className="h-7 pl-6 pr-2 text-[10px] bg-background border border-border rounded-md text-foreground w-[44px] sm:w-auto sm:max-w-[150px]"
           title="Preview as user (from the Roles tab)"
         >
           <option value="">Preview as…</option>
