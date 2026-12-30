@@ -1,6 +1,6 @@
-"use client";
-
 /**
+ * Plain module (no "use client"): the customer card page reads it on the server.
+ *
  * Runtime-editable branding, stored in the Google Sheet itself (Uploads tab,
  * marker row "__BRAND_SETTINGS__" -- same pattern as rates config and
  * reward inventory). This is what actually changes when a super_admin uses
