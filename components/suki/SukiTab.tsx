@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { getTabConfig, saveTabConfig } from '@/lib/api';
 import { customerKey } from '@/lib/customerId';
 import { formatDate } from '@/lib/formatters';
-import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, r2, rewardsReady, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
+import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, r2, rewardsReady, startsText, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
 import { useSuki, type SukiCtx } from './SukiProvider';
 import TodayGold from './TodayGold';
 
@@ -36,7 +36,10 @@ export default function SukiTab({ searchQuery, onSearchChange }: { searchQuery: 
               <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`rounded-full px-4 py-2 text-xs font-bold ${view === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
             ))}
           </div>
-          <Button onClick={() => suki.open({ t: 'walk' })}><Plus /> New walk-in</Button>
+          <div className="flex gap-2">
+            {suki.can.staff && <Button variant="outline" onClick={() => suki.open({ t: 'new' })}><Plus /> New card</Button>}
+            <Button onClick={() => suki.open({ t: 'walk' })}><Plus /> New walk-in</Button>
+          </div>
         </div>
         {view === 'rules' && suki.can.superAdmin ? <Rules ctx={suki} /> : <Cards ctx={suki} query={searchQuery} />}
       </div>
@@ -90,6 +93,7 @@ function Cards({ ctx, query }: { ctx: SukiCtx; query: string }) {
   const tag = 'text-[11px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap';
   const row = 'flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5';
   return (<>
+    {cfg.start > today && <p role="status" className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">{startsText(cfg)}</p>}
     {quiet.length > 0 && (
       <section className="space-y-2">
         <h2 className="font-cinzel text-sm text-primary">No purchase for {cfg.months} months</h2>
@@ -123,7 +127,7 @@ function Cards({ ctx, query }: { ctx: SukiCtx; query: string }) {
             : <Button size="sm" variant="outline" onClick={() => ctx.open({ t: 'card', key: s.key })}>Open card</Button>}
         </div>
       ))}
-      {!list.filter(pick).length && <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground text-center">{cfg.start ? 'No cards here right now.' : 'The suki card has no start date yet. Set it in Rules.'}</p>}
+      {!list.filter(pick).length && <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground text-center">{cfg.start ? (list.length || query ? 'No cards here right now.' : 'No cards yet. Customers show here after their first stamp, or when you tap New card.') : 'The suki card has no start date yet. Set it in Rules.'}</p>}
     </section>
   </>);
 }
@@ -154,7 +158,7 @@ function Rules({ ctx }: { ctx: SukiCtx }) {
       <section className={box}>
         <h2 className={h}>Stamps</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div><Label htmlFor="ru-s">Start date</Label><Input id="ru-s" type="date" value={c.start} onChange={e => set({ start: e.target.value })} className={inp} /></div>
+          <div><Label htmlFor="ru-s">Start date</Label><Input id="ru-s" type="date" value={c.start} onChange={e => set({ start: e.target.value })} className={inp} />{c.start && <p className="mt-1 text-xs text-muted-foreground">Stamps count from {formatDate(c.start)}.</p>}</div>
           <div><Label htmlFor="ru-g">Grams for 1 stamp</Label><Input id="ru-g" type="number" min="0.5" step="0.5" value={per} onChange={e => setPer(e.target.value)} className={inp} /></div>
           <div><Label htmlFor="ru-p">Letters for the reseller ID</Label><Input id="ru-p" maxLength={5} value={c.idPrefix} onChange={e => set({ idPrefix: e.target.value })} className={inp} /></div>
           <div><Label htmlFor="ru-m">Remind after months without a purchase</Label><Input id="ru-m" type="number" min="1" max="24" value={c.months} onChange={e => set({ months: Number(e.target.value) })} className={inp} /></div>

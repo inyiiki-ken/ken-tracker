@@ -153,7 +153,8 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
       if (gained > 0) next.push({ t: s.card?.createdAt ? 'msg' : 'make', key, k: messageFor(s, c), gained, rows });
       else {
         if (unpaid) toast.message(`${s.name}: stamps wait until this is fully paid.`);
-        else if (!why) { const x = calcText(calcStamps(0, s, c, day)); toast.message(`${s.name}: ${s.gramsByDay[day] ?? adding} g today, ${x.gain}. ${x.rest}`); }
+        else if (why) { if (invoice || (c.start && day < c.start)) toast.message(`${s.name}: ${why}`, { duration: 8000 }); }
+        else { const x = calcText(calcStamps(0, s, c, day)); toast.message(`${s.name}: ${s.gramsByDay[day] ?? adding} g today, ${x.gain}. ${x.rest}`); }
         if (invoice) next.push({ t: 'inv', rows });
       }
     }

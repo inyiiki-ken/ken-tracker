@@ -9,6 +9,7 @@
 import type { DatabaseRowType } from '@/types';
 import { customerKey } from '@/lib/customerId';
 import { dayKey } from '@/lib/fulfilment';
+import { formatDate } from '@/lib/formatters';
 import { isPerPiece } from '@/lib/calculations';
 import { metalOf } from '@/lib/metal';
 import { karatOf, type ResellerKarat } from '@/lib/resellers';
@@ -235,6 +236,8 @@ export function gainedBy(rows: DatabaseRowType[], s: SukiState, cfg: SukiConfig,
   return Math.max(0, s.count - countLines(s.lines.map(l => (l.gold && l.day === day ? { ...l, n: without } : l))));
 }
 
+export const startsText = (cfg: SukiConfig) => `The suki card starts on ${formatDate(cfg.start)}. Sales before that day give no stamps.`;
+
 /** Why these items give no stamps, or ''. */
 export function noStampReason(rows: DatabaseRowType[], s: SukiState | undefined, cfg: SukiConfig, day: string): string {
   if (s?.reseller) return 'Reseller. No stamps and no card.';
@@ -243,7 +246,7 @@ export function noStampReason(rows: DatabaseRowType[], s: SukiState | undefined,
     return rows.some(r => isPerPiece(r) && metalOf(r) === 'gold') ? 'Per piece, no weight typed. No stamps.' : 'No gold jewellery here. No stamps.';
   }
   if (!cfg.start) return 'Suki card has no start date yet. Set it in Suki cards, Rules.';
-  if (day < cfg.start) return 'The suki card has not started yet.';
+  if (day < cfg.start) return startsText(cfg);
   return '';
 }
 

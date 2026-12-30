@@ -24,7 +24,8 @@ export type SukiWin =
   | { t: 'make'; key: string; k: MsgKey; gained: number; rows?: DatabaseRowType[]; edit?: boolean }
   | { t: 'msg'; key: string; k: MsgKey; gained?: number; rows?: DatabaseRowType[]; vars?: Record<string, string | number> }
   | { t: 'inv'; rows: DatabaseRowType[]; back?: SukiWin }
-  | { t: 'walk' };
+  | { t: 'walk' }
+  | { t: 'new' };
 
 function Shell({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   return (
@@ -40,6 +41,7 @@ function Shell({ title, onClose, wide, children }: { title: string; onClose: () 
 export default function SukiDialogs({ ctx, win }: { ctx: SukiCtx; win: SukiWin }) {
   const close = () => ctx.open(null);
   if (win.t === 'walk') return <SukiWalkIn ctx={ctx} onClose={close} />;
+  if (win.t === 'new') return <Make ctx={ctx} win={{ t: 'make', key: '', k: 'card', gained: 0 }} onClose={close} />;
   if (win.t === 'inv') {
     const ids = new Set(win.rows.map(r => r.id));
     const who = customerKey(win.rows[0]?.minerName ?? '');
@@ -53,26 +55,33 @@ export default function SukiDialogs({ ctx, win }: { ctx: SukiCtx; win: SukiWin }
   return <CardWindow ctx={ctx} s={s} onClose={close} />;
 }
 
-function Make({ ctx, s, win, onClose }: { ctx: SukiCtx; s: SukiState; win: Extract<SukiWin, { t: 'make' }>; onClose: () => void }) {
-  const [name, setName] = useState(s.name);
-  const [phone, setPhone] = useState(s.phone);
-  const [ok, setOk] = useState(s.card?.waOk === true);
+/** Without `s`: a card for a name typed here, new or already in the orders. */
+function Make({ ctx, s, win, onClose }: { ctx: SukiCtx; s?: SukiState; win: Extract<SukiWin, { t: 'make' }>; onClose: () => void }) {
+  const [name, setName] = useState(s?.name ?? '');
+  const [phone, setPhone] = useState(s?.phone ?? '');
+  const [ok, setOk] = useState(s?.card?.waOk === true);
   const [busy, setBusy] = useState(false);
-  const back = () => (win.edit ? ctx.open({ t: 'card', key: s.key }) : onClose());
+  const found = s ?? ctx.byName(name);
+  const back = () => (win.edit && s ? ctx.open({ t: 'card', key: s.key }) : onClose());
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!waNumber(phone)) { toast.error('Type the mobile number with 05X or the country code.'); return; }
+    if (!s && found?.reseller) { toast.error(`${found.name} is a reseller. Resellers get no suki card.`); return; }
+    if (!s && found?.card?.createdAt) { toast.message(`${found.name} already has a card.`); ctx.open({ t: 'card', key: found.key }); return; }
+    const who = found ?? { key: customerKey(name), name: name.trim() };
     setBusy(true);
-    const card = await ctx.change(s, { op: 'create', name, phone, waOk: ok });
+    const card = await ctx.change(who, { op: 'create', name, phone, waOk: ok });
     setBusy(false);
     if (card && win.edit) back();
-    else if (card) ctx.open({ t: 'msg', key: s.key, k: win.k, gained: win.gained, rows: win.rows });
+    else if (card) ctx.open({ t: 'msg', key: who.key, k: win.k, gained: win.gained, rows: win.rows });
   };
   return (
     <Shell title={win.edit ? 'Change name or number' : 'Create suki card'} onClose={onClose}>
       <form onSubmit={save} className="space-y-3">
-        {!win.edit && <p className="text-sm">{s.name} has <b className="text-primary">{stampsText(s.count)}</b>. Ask for the name and mobile number.</p>}
-        <div><Label htmlFor="sk-name">Name</Label><Input id="sk-name" required value={name} onChange={e => setName(e.target.value)} className="mt-1 h-10 bg-background" /></div>
+        {!win.edit && (found
+          ? <p className="text-sm">{found.name} has <b className="text-primary">{stampsText(found.count)}</b>. Ask for the name and mobile number.</p>
+          : <p className="text-sm">The card starts with 0 stamps. Ask for the name and mobile number.</p>)}
+        <div><Label htmlFor="sk-name">Name</Label><Input id="sk-name" required autoComplete="off" list={s ? undefined : 'sk-names'} value={name} onChange={e => { setName(e.target.value); const m = s ? undefined : ctx.byName(e.target.value); if (m?.phone && !phone) setPhone(m.phone); }} className="mt-1 h-10 bg-background" />{!s && <datalist id="sk-names">{[...ctx.states.values()].map(x => <option key={x.key} value={x.name} />)}</datalist>}</div>
         <div><Label htmlFor="sk-tel">Mobile number</Label><Input id="sk-tel" type="tel" required autoComplete="off" placeholder="05X XXX XXXX" value={phone} onChange={e => setPhone(e.target.value)} className="mt-1 h-10 bg-background" /></div>
         <label className="flex items-center gap-2 text-sm min-h-9"><Checkbox checked={ok} onCheckedChange={v => setOk(v === true)} /> Customer said OK to WhatsApp messages</label>
         <div className="flex flex-wrap gap-2">
