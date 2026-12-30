@@ -1,5 +1,6 @@
 "use client";
 
+import { SukiRateNotice } from '@/components/suki/SukiBits';
 import { getRequirePaymentForPullout, isPulloutStatus } from '@/lib/appConfig';
 import { useState, memo, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useCompactMode } from '@/lib/compactMode';
@@ -448,6 +449,7 @@ function AdminClientCard({ minerName, records, allRecords, onUpdate, onBulkUpdat
             </div>
           )}
 
+          <SukiRateNotice records={records} />
           {/* Balance summary when expanded */}
           {quickSummary && (
             <div className="flex items-center gap-3 mb-3 px-2 py-2 rounded-lg bg-secondary/40 border border-border/60 text-[10px]">

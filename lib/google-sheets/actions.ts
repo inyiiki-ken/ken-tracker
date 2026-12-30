@@ -23,6 +23,8 @@ import { customersEverWithOtherLivers, customersWithOtherLivers, sharedShippingC
 import { buildCustomerMemory, fillFromMemory, isSpellingFix, rememberedNote, UPLOAD_FILL_FIELDS, type CustomerMemory } from "@/lib/customerMemory";
 import { readStoredCustomers, rememberAliases } from "./customerMemoryStore";
 import { readShipmentPayments } from './shipmentPaymentStore';
+import { moveSukiCard, readSukiCounts } from "./sukiStore";
+import { sukiKeyOf } from "@/lib/suki";
 import { attachShipmentPayments, type ShipmentPayment } from '@/lib/shipmentPayments';
 
 
@@ -263,6 +265,7 @@ export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ re
   // Where "Liver came" sends her international / reseller items, named from
   // every row like Dispatch's (her own rows may spell the box differently).
   const statuses = all.map((r) => String(r.status ?? ""));
+  const sukiCounts = await readSukiCounts();
   const boxNames = { intl: boxStatusName("intl", statuses), reseller: boxStatusName("reseller", statuses) };
   const records = all
     .filter((r) => liverKey(r.liverName) === me)
@@ -277,6 +280,8 @@ export async function getRecords(_params?: { tailOnly?: boolean }): Promise<{ re
       if (out.auditTrail) out.auditTrail = redactAuditEmails(String(out.auditTrail), access.email);
       const last = newest.get(rowCustomerKey(r));
       if (last) out.customerLastPurchaseAt = last;
+      const stamps = sukiCounts.get(sukiKeyOf(r)) ?? sukiCounts.get(customerKey(r.minerName ?? ""));
+      if (stamps) out.sukiCount = stamps;
       if (shared.has(rowCustomerKey(r))) out.customerHasOtherLivers = true;
       const fee = carriers.get(r.id);
       if (fee) out.sharedShippingFrom = fee;
@@ -420,6 +425,8 @@ export async function mergeClients(params: {
     }))
   );
   invalidateActiveRows();
+  await moveSukiCard(params.duplicateCustomerId, params.masterCustomerId, params.masterMinerName, String(mergedBy ?? "").split("@")[0] || "unknown")
+    .catch((err) => console.warn("Suki card: couldn't join the merged cards", err));
   // Merged = the same person: her other spellings are fixed automatically from now on.
   await rememberAliases(
     oldNames.map((from) => ({ from, to: params.masterMinerName, customerId: params.masterCustomerId })),

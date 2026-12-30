@@ -202,6 +202,11 @@ export function getRatesForDate(date: string): RateSnapshot {
   return getStickyRates();
 }
 
+/** Gold rate typed for exactly this day (saved and locked), or 0. Never yesterday's or the default rate. */
+export function goldRateSetFor(date: string): number {
+  return isRateLockedForDate(date) ? getRatesForDate(date).goldRate || 0 : 0;
+}
+
 /** Returns true only if a snapshot was explicitly saved for this date (not just defaults). */
 export function hasRatesSnapshotForDate(date: string): boolean {
   if (!date) return false;
@@ -209,6 +214,10 @@ export function hasRatesSnapshotForDate(date: string): boolean {
 }
 
 // ── Rate Lock / Unlock ────────────────────────────────────────────────────────
+
+/** Fired when a day's rates are set (locked) or reopened, so prices on screen follow. */
+export const RATES_CHANGED_EVENT = 'kt:rates-changed';
+const ratesChanged = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(RATES_CHANGED_EVENT)); };
 
 export function isRateLockedForDate(date: string): boolean {
   if (!date) return false;
@@ -218,11 +227,13 @@ export function isRateLockedForDate(date: string): boolean {
 export function lockRatesForDate(date: string): void {
   if (!date) return;
   localStorage.setItem(LOCK_KEY(date), 'true');
+  ratesChanged();
 }
 
 export function unlockRatesForDate(date: string): void {
   if (!date) return;
   localStorage.removeItem(LOCK_KEY(date));
+  ratesChanged();
 }
 
 // ── Convenience getters ───────────────────────────────────────────────────────

@@ -397,7 +397,7 @@ export default function UploadMasterlistFAB({ onRefresh, records = [] }: Props) 
         <Button size="sm" className="h-7 px-2 text-[10px] sm:text-xs cursor-pointer font-cinzel uppercase tracking-wider">
           <Upload className="h-3 w-3 sm:mr-1" />
           <span className="hidden sm:inline">Upload Masterlist</span>
-          <span className="sm:hidden">Upload</span>
+          <span className="sr-only sm:hidden">Upload</span>
         </Button>
       </SheetTrigger>
 

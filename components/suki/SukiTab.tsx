@@ -1,0 +1,164 @@
+"use client";
+
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { Plus, Trash2 } from 'lucide-react';
+import TabHeader from '@/components/TabHeader';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { customerKey } from '@/lib/customerId';
+import { formatDate } from '@/lib/formatters';
+import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, rewardsReady, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
+import { useSuki, type SukiCtx } from './SukiProvider';
+import TodayGold from './TodayGold';
+
+export default function SukiTab({ searchQuery, onSearchChange }: { searchQuery: string; onSearchChange: (q: string) => void }) {
+  const suki = useSuki();
+  const [view, setView] = useState<'cards' | 'rules'>('cards');
+  if (!suki) return null;
+  return (
+    <div className="min-h-screen bg-background pb-24">
+      <TabHeader title="Suki Cards" subtitle="Stamps, rewards and reseller rate" searchQuery={searchQuery} onSearchChange={onSearchChange} />
+      <div className="px-3 sm:px-4 pt-4 space-y-4 max-w-6xl mx-auto">
+        <TodayGold ctx={suki} />
+        <div className="flex flex-wrap gap-2 justify-between">
+          <div className="flex rounded-full border border-border bg-secondary/30 p-0.5" role="tablist" aria-label="Suki view">
+            {([['cards', 'Cards'], ...(suki.can.superAdmin ? [['rules', 'Rules']] : [])] as ['cards' | 'rules', string][]).map(([v, label]) => (
+              <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)} className={`rounded-full px-4 py-2 text-xs font-bold ${view === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
+            ))}
+          </div>
+          <Button onClick={() => suki.open({ t: 'walk' })}><Plus /> New walk-in</Button>
+        </div>
+        {view === 'rules' && suki.can.superAdmin ? <Rules ctx={suki} /> : <Cards ctx={suki} query={searchQuery} />}
+      </div>
+    </div>
+  );
+}
+
+const lastTold = (s: SukiState) => { const l = s.card?.log.filter(x => x.k !== 'hint').at(-1); return l ? l.c : 0; };
+
+function Cards({ ctx, query }: { ctx: SukiCtx; query: string }) {
+  const { cfg, states, today, can } = ctx;
+  const [f, setF] = useState('all');
+  const list = useMemo(() => {
+    const q = customerKey(query);
+    return [...states.values()].filter(s => !s.reseller && (s.count > 0 || hasCard(s.card)) && (!q || customerKey(s.name).includes(q) || (/\d/.test(q) && s.phone.replace(/\D/g, '').includes(q)) || customerKey(s.card?.unlock?.id ?? '').includes(q)))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [states, query]);
+  const FILTERS: [string, string, (s: SukiState) => boolean][] = [
+    ['all', 'All', () => true],
+    ['none', 'No card sent yet', s => !s.card?.createdAt],
+    ['tell', 'New stamps to tell', s => !!s.card?.createdAt && !s.card.unlock && s.count > lastTold(s)],
+    ['reward', 'Reward ready', s => rewardsReady(s, cfg).length > 0],
+    ['one', '1 stamp away', s => s.count + 1 === MAX_STAMPS || cfg.rewards.some(r => r.n === s.count + 1)],
+    ['full', 'Waiting for Unlock', s => s.count >= MAX_STAMPS && !s.card?.unlock],
+    ['on', 'Reseller rate on', s => !!s.card?.unlock],
+  ];
+  const pick = FILTERS.find(x => x[0] === f)![2];
+  const quiet = list.filter(s => isQuiet(s, cfg, today));
+  const tag = 'text-[11px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap';
+  const row = 'flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5';
+  return (<>
+    {quiet.length > 0 && (
+      <section className="space-y-2">
+        <h2 className="font-cinzel text-sm text-primary">No purchase for {cfg.months} months</h2>
+        {quiet.map(s => (
+          <div key={s.key} className={row}>
+            <div className="flex-1 basis-56"><b>{s.name}</b> <span className="text-primary text-xs">{s.card!.unlock!.id}</span><p className="text-xs text-muted-foreground">Last purchase {s.lastPurchase ? formatDate(s.lastPurchase) : 'none'}. Keep the reseller rate?</p></div>
+            {can.admin && <Button size="sm" variant="outline" onClick={() => void ctx.change(s, { op: 'keep' })}>Keep the rate</Button>}
+            {can.superAdmin && <Button size="sm" variant="outline" className="text-destructive border-destructive/40" onClick={() => ctx.open({ t: 'card', key: s.key })}>Open to remove</Button>}
+          </div>
+        ))}
+      </section>
+    )}
+    <section className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {FILTERS.map(([k, label, fn]) => {
+          const n = list.filter(fn).length;
+          return <button key={k} type="button" aria-pressed={f === k} onClick={() => setF(k)} className={`rounded-full border px-3 py-1.5 text-xs font-bold ${f === k ? 'bg-primary text-primary-foreground border-primary' : 'border-border text-muted-foreground hover:text-foreground'}`}>{label} ({n})</button>;
+        })}
+      </div>
+      {list.filter(pick).map(s => (
+        <div key={s.key} className={row}>
+          <div className="flex-1 basis-56 min-w-0">
+            <button type="button" className="font-cinzel text-sm text-primary text-left hover:underline" onClick={() => ctx.open({ t: 'card', key: s.key })}>{s.name}</button>
+            <p className="text-xs text-muted-foreground">Last purchase {s.lastPurchase ? formatDate(s.lastPurchase) : 'none'}{s.phone ? ` · ${s.phone}` : ''}</p>
+          </div>
+          <span className={`${tag} bg-primary/15 text-primary border-primary/40`}>{s.count}/10</span>
+          {rewardsReady(s, cfg).map(r => <span key={r.n} className={`${tag} text-success border-success/40`}>Reward at {r.n} ready</span>)}
+          {s.card?.unlock ? <span className={`${tag} text-success border-success/40`}>{s.card.unlock.id}</span> : s.count >= MAX_STAMPS && <span className={`${tag} text-warning border-warning/40`}>Waiting for Unlock</span>}
+          {can.staff && !s.card?.createdAt
+            ? <Button size="sm" onClick={() => ctx.open({ t: 'make', key: s.key, k: 'card', gained: s.count })}>Create card</Button>
+            : <Button size="sm" variant="outline" onClick={() => ctx.open({ t: 'card', key: s.key })}>Open card</Button>}
+        </div>
+      ))}
+      {!list.filter(pick).length && <p className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground text-center">{cfg.start ? 'No cards here right now.' : 'The suki card has no start date yet. Set it in Rules.'}</p>}
+    </section>
+  </>);
+}
+
+function Rules({ ctx }: { ctx: SukiCtx }) {
+  const [c, setC] = useState<SukiConfig>(ctx.cfg);
+  const [per, setPer] = useState(String(gramsPerStamp(ctx.cfg, ctx.today)));
+  const [busy, setBusy] = useState(false);
+  const set = (p: Partial<SukiConfig>) => setC(x => ({ ...x, ...p }));
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ns = c.rewards.map(r => r.n);
+    if (new Set(ns).size !== ns.length) { toast.error('Two rewards are on the same stamp number.'); return; }
+    if (ns.some(n => !(n >= 1 && n <= 9))) { toast.error('Rewards go on stamps 1 to 9. Stamp 10 is the reseller rate.'); return; }
+    const g = parseFloat(per);
+    if (!(g > 0)) { toast.error('Type the grams for 1 stamp.'); return; }
+    const grams = g === gramsPerStamp(c, ctx.today) ? c.grams : [...c.grams.filter(x => x.from < ctx.today), { from: ctx.today, g }];
+    const next = { ...c, grams, rewards: [...c.rewards].sort((a, b) => a.n - b.n), idPrefix: c.idPrefix.trim().toUpperCase() || 'CR', months: Math.max(1, Math.round(c.months || 6)) };
+    setBusy(true);
+    if (await ctx.saveConfig(next)) { setC(next); toast.success('Suki rules saved'); }
+    setBusy(false);
+  };
+  const box = 'rounded-lg border border-border bg-card p-4 space-y-3';
+  const h = 'font-cinzel text-sm text-primary';
+  const inp = 'mt-1 h-10 bg-background';
+  return (
+    <form onSubmit={save} className="space-y-4">
+      <section className={box}>
+        <h2 className={h}>Stamps</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div><Label htmlFor="ru-s">Start date</Label><Input id="ru-s" type="date" value={c.start} onChange={e => set({ start: e.target.value })} className={inp} /></div>
+          <div><Label htmlFor="ru-g">Grams for 1 stamp</Label><Input id="ru-g" type="number" min="0.5" step="0.5" value={per} onChange={e => setPer(e.target.value)} className={inp} /></div>
+          <div><Label htmlFor="ru-p">Letters for the reseller ID</Label><Input id="ru-p" maxLength={5} value={c.idPrefix} onChange={e => set({ idPrefix: e.target.value })} className={inp} /></div>
+          <div><Label htmlFor="ru-m">Remind after months without a purchase</Label><Input id="ru-m" type="number" min="1" max="24" value={c.months} onChange={e => set({ months: Number(e.target.value) })} className={inp} /></div>
+        </div>
+        <p className="text-xs text-muted-foreground">A new gram number counts from today. Older stamps stay.</p>
+      </section>
+      <section className={box}>
+        <h2 className={h}>Rewards</h2>
+        {c.rewards.map((r, i) => (
+          <div key={i} className="grid grid-cols-[84px_minmax(0,1fr)_40px] gap-2 items-end">
+            <div><Label htmlFor={`ru-n${i}`}>At stamp</Label><Input id={`ru-n${i}`} type="number" min="1" max="9" value={r.n || ''} onChange={e => set({ rewards: c.rewards.map((x, j) => (j === i ? { ...x, n: Number(e.target.value) } : x)) })} className={inp} /></div>
+            <div><Label htmlFor={`ru-t${i}`}>Reward</Label><Input id={`ru-t${i}`} value={r.text} onChange={e => set({ rewards: c.rewards.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)) })} className={inp} /></div>
+            <Button type="button" variant="ghost" size="icon" aria-label={`Remove the reward at ${r.n} stamps`} onClick={() => set({ rewards: c.rewards.filter((_, j) => j !== i) })}><Trash2 /></Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" size="sm" onClick={() => set({ rewards: [...c.rewards, { n: [1, 2, 3, 4, 5, 6, 7, 8, 9].find(n => !c.rewards.some(r => r.n === n)) ?? 0, text: '' }] })}><Plus /> Add a reward</Button>
+        <p className="text-xs text-muted-foreground">Stamp 10 is always the reseller rate.</p>
+      </section>
+      <section className={box}>
+        <h2 className={h}>Reseller rate, making charge per gram</h2>
+        <div className="grid gap-3 grid-cols-3">
+          {(['18K', 'SP', 'EF'] as const).map(k => <div key={k}><Label htmlFor={`ru-c${k}`}>{k}, AED</Label><Input id={`ru-c${k}`} type="number" min="0" step="0.5" value={c.mc[k]} onChange={e => set({ mc: { ...c.mc, [k]: Number(e.target.value) } })} className={inp} /></div>)}
+        </div>
+        <p className="text-xs text-muted-foreground">A suki reseller pays that day’s gold rate + this making charge. Set it once. The gold rate is typed every day at the top of this page.</p>
+      </section>
+      <section className={box}>
+        <h2 className={h}>WhatsApp messages</h2>
+        <div className="grid gap-3 md:grid-cols-2">
+          {(Object.keys(MSG_LABEL) as MsgKey[]).map(k => <div key={k}><Label htmlFor={`ru-w${k}`}>{MSG_LABEL[k]}</Label><Textarea id={`ru-w${k}`} value={c.messages[k]} onChange={e => set({ messages: { ...c.messages, [k]: e.target.value } })} className="mt-1 min-h-32 text-sm bg-background" /></div>)}
+        </div>
+        <p className="text-xs text-muted-foreground">The app fills in the words inside {'{ }'}.</p>
+      </section>
+      <div className="sticky bottom-[var(--kt-nav-h,0px)] -mx-1 px-1 py-3 bg-background/95 border-t border-border"><Button type="submit" disabled={busy}>Save rules</Button></div>
+    </form>
+  );
+}

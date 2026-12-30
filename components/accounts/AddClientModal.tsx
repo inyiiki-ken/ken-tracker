@@ -1,5 +1,6 @@
 "use client";
 
+import { useSuki } from '@/components/suki/SukiProvider';
 import { useState, useMemo, useEffect } from 'react';
 import { Loader2, CopyPlus, AlertTriangle, Info } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -186,6 +187,11 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
     setMemSf(fill.fields.freeSf ?? '');
   };
 
+  // Suki reseller (full suki card, unlocked): that day's gold rate + the making charge from the suki rules.
+  const suki = useSuki();
+  const sukiId = suki?.byName(form.minerName)?.card?.unlock?.id;
+  const sukiDayRate = sukiId ? suki!.rateOn(form.category, form.dateOfLive) : 0;
+
   const memProfile = useMemo(() => {
     const p = profileFor(form.minerName, memory);
     return isRepeat(p) ? p : undefined;
@@ -195,7 +201,7 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
   // reseller rates already saved for that day (or her latest earlier day).
   useEffect(() => {
     if (touched.has('clientRate')) return;
-    if (memProfile?.type !== 'Reseller') {
+    if (memProfile?.type !== 'Reseller' && !sukiId) {
       // No longer a reseller (another name typed): drop her rate.
       if (remembered.has('clientRate')) {
         setForm(p => ({ ...p, clientRate: '' }));
@@ -205,7 +211,7 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
     }
     const karat = karatOf(form.category);
     // Per PC has no saved per-gram rate: the piece price is typed in.
-    const rate = karat && karat !== 'PC' ? ratesFor(resellerCfg, memProfile.name, form.dateOfLive).rates[karat] : undefined;
+    const rate = sukiId || !memProfile ? sukiDayRate : karat && karat !== 'PC' ? ratesFor(resellerCfg, memProfile.name, form.dateOfLive).rates[karat] : undefined;
     const value = rate ? String(rate) : '';
     setForm(p => (p.clientRate === value ? p : { ...p, clientRate: value }));
     setRemembered(r => {
@@ -214,7 +220,7 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
       if (value) next.add('clientRate'); else next.delete('clientRate');
       return next;
     });
-  }, [memProfile, form.category, form.dateOfLive, form.clientRate, resellerCfg, touched, remembered]);
+  }, [memProfile, form.category, form.dateOfLive, form.clientRate, resellerCfg, touched, remembered, sukiId, sukiDayRate]);
 
   const isManualSupplierRate = form.category === 'Diamond' || form.category === 'Per PC';
   const autoSupplierRate = useMemo(() => {
@@ -482,6 +488,12 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
                     {wasName ? ` · name fixed from "${wasName}"` : ''}
                     {remembered.size > 0 ? '. Fields tagged "remembered" were filled in for you; please double-check them.' : ''}
                   </span>
+                </div>
+              )}
+              {sukiId && (
+                <div className="flex items-start gap-1 mt-1 text-[10px] rounded px-2 py-1 text-primary bg-primary/10 border border-primary/30">
+                  <Info className="w-3 h-3 mt-0.5 shrink-0" />
+                  <span>Suki reseller {sukiId}. {sukiDayRate ? `Rate filled in: gold rate of the day + making charge = AED ${sukiDayRate}.` : form.category ? 'Type the gold rate for this day in Daily Rates first, or type the selling rate by hand.' : 'Pick the category and the reseller rate fills in.'}</span>
                 </div>
               )}
               {duplicateNameWarning && (

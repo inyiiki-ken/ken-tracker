@@ -26,6 +26,7 @@ import { isFieldHidden, getRequirePaymentForPullout } from '@/lib/appConfig';
 import { getOptions } from '@/lib/optionsConfig';
 import { getCustomToggles, isToggleOn, toggleUpdate, toggleColorClass } from '@/lib/customToggles';
 import { SavedTick, useSavedFlash } from '@/components/ui/motion';
+import { useSuki } from '@/components/suki/SukiProvider';
 import StatusBadge from '@/components/StatusBadge';
 import { generateInvoiceNumber } from '@/lib/api';
 import { parseDateRobust } from '@/lib/calculations';
@@ -335,6 +336,7 @@ function AdminItemRow({ record, onUpdate, onGroupUpdate, onDateGroupUpdate, onFi
   // A blank status (typed in the sheet) is Waiting for Details.
   const currentStatus = String(record.status || '').trim() || 'Waiting for Details';
   const { isCompact } = useCompactMode();
+  const suki = useSuki();
 
   // Sync if record.pureWeight changes externally
   useEffect(() => {
@@ -709,6 +711,7 @@ function AdminItemRow({ record, onUpdate, onGroupUpdate, onDateGroupUpdate, onFi
             <SelectContent className="bg-popover border-border">
               {inStore ? (
                 <>
+                  {suki && <SelectItem value="Picked Up" className="text-xs text-foreground font-medium">Picked Up</SelectItem>}
                   <SelectItem value="Delivered" className="text-xs text-foreground font-medium">Delivered</SelectItem>
                   <SelectItem value="Cancelled" className="text-xs text-destructive font-medium">Cancelled</SelectItem>
                 </>

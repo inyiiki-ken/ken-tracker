@@ -67,6 +67,8 @@ export type DatabaseRowType = {
    * same day Dispatch's do.
    */
   customerLastPurchaseAt?: string;
+  /** Not a sheet column. Sent only to liver-only users: the customer's suki card stamps. */
+  sukiCount?: number;
   /**
    * Not a sheet column. Sent only to liver-only users, on international /
    * reseller items: the status "Liver came" sets (lib/pulloutTargets), named
