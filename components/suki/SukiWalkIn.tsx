@@ -60,12 +60,12 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
   // A suki reseller's price fills in by itself; anything typed by hand wins.
   useEffect(() => {
     setItems(list => list.map(i => {
-      const rate = suki && i.type !== 'Per piece' ? ctx.rateOn(TYPES[i.type].category, today) : 0;
+      const rate = suki && i.type !== 'Per piece' ? ctx.rateOn(TYPES[i.type], today) : 0;
       if (rate) return !i.rate || i.auto ? { ...i, rate: String(rate), auto: true } : i;
       return i.auto ? { ...i, rate: '', auto: false } : i;
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suki?.id, ctx.goldToday, ctx.cfg, items.map(i => i.type).join()]);
+  }, [suki?.id, ctx.goldToday, ctx.gold24Today, ctx.cfg, items.map(i => i.type).join()]);
   useEffect(() => { if (s?.phone && !phone) setPhone(s.phone); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [s?.key]);
 
   const patch = (id: number, p: Partial<Item>) => setItems(l => l.map(i => (i.id === id ? { ...i, ...p } : i)));
@@ -76,7 +76,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
       const t = TYPES[i.type];
       const gold = i.type !== 'Silver' && i.type !== 'Per piece';
       const rates = getRatesForDate(today);
-      const goldRate = gold ? ctx.goldToday || rates.goldRate || undefined : undefined;
+      const goldRate = gold ? (t.tog === '24K' ? ctx.gold24Today : ctx.goldToday || rates.goldRate) || undefined : undefined;
       const mc = gold && i.type !== 'Gold bar' ? getMakingCharge(t.category) : undefined;
       const what = (i.what.trim() || `${i.type === 'Per piece' ? 'Item' : i.type}${/bar/i.test(i.type) ? '' : i.type === 'Per piece' ? '' : ' item'}`).toUpperCase();
       return {
@@ -93,7 +93,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
         status: 'Picked Up', dateOfLive: today, deliveredDate: now, shipmentId: `shipment:${now}`,
       } as DatabaseRowType;
     });
-  }, [items, name, phone, method, today, ctx.goldToday, s?.key]);
+  }, [items, name, phone, method, today, ctx.goldToday, ctx.gold24Today, s?.key]);
 
   // Same total as Accounts and the invoice (card fee included).
   const total = useMemo(() => r2(buildAccounts(rows)[0]?.batches.reduce((t, b) => t + b.charges, 0) ?? 0), [rows]);
@@ -152,7 +152,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
     <Dialog open onOpenChange={o => { if (!o && !busy) onClose(); }}>
       <DialogContent className="max-w-2xl w-[calc(100vw-1.5rem)] rounded-lg bg-card border-border max-h-[92dvh] p-4 sm:p-6" aria-describedby={undefined}>
         <DialogHeader><DialogTitle className="font-cinzel text-primary text-left">New walk-in</DialogTitle></DialogHeader>
-        {!ctx.goldToday && <TodayGold ctx={ctx} />}
+        <TodayGold ctx={ctx} />
         <form onSubmit={save} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -179,7 +179,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
                     <div><Label htmlFor={`wk-r${i.id}`}>{pc ? 'Price, AED' : 'Rate per gram'}</Label><Input id={`wk-r${i.id}`} type="number" inputMode="decimal" min="0" step="0.01" value={i.rate} onChange={e => patch(i.id, { rate: e.target.value, auto: false })} className="mt-1 h-10 bg-background" /></div>
                     <div><span className="text-sm font-medium leading-none">Amount</span><p id={`wk-a${i.id}`} className="mt-1 h-10 flex items-center font-semibold text-primary">{aed(calcItemPriceAED(rows[n]) || 0)}</p></div>
                   </div>
-                  {i.auto && <p className="text-xs text-muted-foreground mt-2">Suki reseller rate: gold {ctx.goldToday} + making charge.</p>}
+                  {i.auto && <p className="text-xs text-muted-foreground mt-2">Suki reseller rate: {i.type === 'Gold bar' ? `24K gold ${ctx.gold24Today}` : `18K gold ${ctx.goldToday}`} + making charge.</p>}
                 </fieldset>
               );
             })}

@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { getTabConfig, saveTabConfig } from '@/lib/api';
 import { customerKey } from '@/lib/customerId';
 import { formatDate } from '@/lib/formatters';
-import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, rewardsReady, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
+import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, r2, rewardsReady, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
 import { useSuki, type SukiCtx } from './SukiProvider';
 import TodayGold from './TodayGold';
 
@@ -174,11 +174,21 @@ function Rules({ ctx }: { ctx: SukiCtx }) {
         <p className="text-xs text-muted-foreground">Stamp 10 is always the reseller rate.</p>
       </section>
       <section className={box}>
-        <h2 className={h}>Reseller rate, making charge per gram</h2>
-        <div className="grid gap-3 grid-cols-3">
-          {(['18K', 'SP', 'EF'] as const).map(k => <div key={k}><Label htmlFor={`ru-c${k}`}>{k}, AED</Label><Input id={`ru-c${k}`} type="number" min="0" step="0.5" value={c.mc[k]} onChange={e => set({ mc: { ...c.mc, [k]: Number(e.target.value) } })} className={inp} /></div>)}
+        <h2 className={h}>Reseller making charge (MC) per gram</h2>
+        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
+          {(['18K', 'SP', 'EF', '24K'] as const).map(k => {
+            const gold = k === '24K' ? ctx.gold24Today : ctx.goldToday;
+            const mc = c.mc[k];
+            return (
+              <div key={k}>
+                <Label htmlFor={`ru-c${k}`}>{k} MC, AED</Label>
+                <Input id={`ru-c${k}`} type="number" min="0" step="0.5" value={mc ?? ''} onChange={e => set({ mc: { ...c.mc, [k]: e.target.value === '' && k === '24K' ? null : Number(e.target.value) } })} className={inp} />
+                {gold > 0 && mc != null && <p className="mt-1 text-xs text-muted-foreground">{gold} + {mc} = <b className="text-primary">AED {r2(gold + mc)}</b></p>}
+              </div>
+            );
+          })}
         </div>
-        <p className="text-xs text-muted-foreground">A suki reseller pays that day’s gold rate + this making charge. Set it once. The gold rate is typed every day at the top of this page.</p>
+        <p className="text-xs text-muted-foreground">Type the making charge only, not the gold rate. The app adds the newest gold rate by itself. SP and EF use the 18K rate, 24K items use the 24K rate. Leave 24K empty to type the price of 24K items by hand.</p>
       </section>
       <section className={box}>
         <h2 className={h}>WhatsApp messages</h2>

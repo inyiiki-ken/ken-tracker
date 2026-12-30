@@ -10,6 +10,9 @@ import { toast } from 'sonner';
 import {
   getRatesForDate,
   saveRatesForDate,
+  addGoldRate,
+  goldTimesFor,
+  clock12,
   getStickyRates,
   setStickyRates,
   DEFAULT_RATES,
@@ -59,6 +62,7 @@ export default function DailyRatesEditor({ date }: Props) {
   const showGold = metal !== 'silver';
   const [stickyGold, setStickyGold] = useState('');
   const [goldVal, setGoldVal] = useState('');
+  const [gold24Val, setGold24Val] = useState('');
 
   useEffect(() => {
     if (date) setSelectedRateDate(date);
@@ -70,6 +74,7 @@ export default function DailyRatesEditor({ date }: Props) {
     setSilverCostVal(String(snap.silverCostRate));
     setSilverBrandedCostVal(String(snap.silverBrandedCostRate));
     setGoldVal(snap.goldRate ? String(snap.goldRate) : '');
+    setGold24Val(String(goldTimesFor(selectedRateDate).at(-1)?.[2] || ''));
     setIsLocked(isRateLockedForDate(selectedRateDate));
   }, [selectedRateDate, open]);
 
@@ -148,8 +153,8 @@ export default function DailyRatesEditor({ date }: Props) {
         silverCostRate: (!isNaN(cost) && cost > 0) ? cost : existing.silverCostRate,
         silverBrandedCostRate: (!isNaN(bcost) && bcost > 0) ? bcost : existing.silverBrandedCostRate,
       } : {}),
-      ...(showGold ? { goldRate: gold } : {}),
     });
+    if (showGold) addGoldRate(selectedRateDate, gold, parseFloat(gold24Val) || 0);
     lockRatesForDate(selectedRateDate);
     setIsLocked(true);
     persistRatesToBackend();
@@ -351,6 +356,14 @@ export default function DailyRatesEditor({ date }: Props) {
                       placeholder="e.g. 426.25" disabled={isLocked}
                       className="h-7 text-xs bg-background border-border w-24 disabled:opacity-50" />
                   </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-muted-foreground w-36 sm:w-40 shrink-0">24K Rate (optional)</span>
+                    <Input type="number" step="0.01" value={gold24Val} onChange={e => setGold24Val(e.target.value)}
+                      disabled={isLocked} className="h-7 text-xs bg-background border-border w-24 disabled:opacity-50" />
+                  </div>
+                  {goldTimesFor(selectedRateDate).length > 1 && (
+                    <p className="text-[10px] text-muted-foreground">Typed that day: {goldTimesFor(selectedRateDate).map(([at, a, b]) => `${clock12(at) || 'first'} ${a}${b ? ` (24K ${b})` : ''}`).join(' · ')}</p>
+                  )}
                   {showSilver && <div className="h-px bg-border" />}
                 </>
               )}

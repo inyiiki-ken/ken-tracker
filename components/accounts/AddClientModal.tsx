@@ -14,7 +14,7 @@ import { normalizeMinerName } from '@/lib/formatters';
 import { customerKey } from '@/lib/customerId';
 import { calcItemCostAED, calcItemPriceAED } from '@/lib/calculations';
 import {
-  getRatesForDate, saveRatesForDate,
+  getRatesForDate, goldTimesFor, saveRatesForDate,
   DEFAULT_PHP_RATE, DEFAULT_SILVER_SELL_RATE, DEFAULT_SILVER_BRANDED_SELL_RATE,
   DEFAULT_SILVER_COST_RATE, DEFAULT_SILVER_BRANDED_COST_RATE,
   usesGold,
@@ -111,6 +111,9 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
   const [silverBrandedCostRate, setSilverBrandedCostRateVal] = useState(() => String(todayRates.silverBrandedCostRate));
   // Gold tenants: pre-fill the gold rate from the Daily/Sticky gold rate.
   const defaultGoldRate = usesGold() && todayRates.goldRate > 0 ? String(todayRates.goldRate) : '';
+  // 24K items use the 24K rate typed today, everything else the 18K one.
+  const gold24 = usesGold() ? goldTimesFor(today).at(-1)?.[2] || 0 : 0;
+  const goldFor = (tog: string) => (gold24 && /24\s*K/i.test(tog) ? String(gold24) : defaultGoldRate);
   const [form, setForm] = useState({
     minerName: '',
     itemDescription: '',
@@ -190,7 +193,7 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
   // Suki reseller (full suki card, unlocked): that day's gold rate + the making charge from the suki rules.
   const suki = useSuki();
   const sukiId = suki?.byName(form.minerName)?.card?.unlock?.id;
-  const sukiDayRate = sukiId ? suki!.rateOn(form.category, form.dateOfLive) : 0;
+  const sukiDayRate = sukiId ? suki!.rateOn(form, form.dateOfLive) : 0;
 
   const memProfile = useMemo(() => {
     const p = profileFor(form.minerName, memory);
@@ -265,6 +268,8 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
 
   const handleTogChange = (val: string) => {
     const updates: Partial<typeof form> = { tog: val };
+    // Only while the rate is still the filled-in one, never over a typed rate.
+    if (form.goldRate === goldFor(form.tog)) updates.goldRate = goldFor(val);
     if (form.category === 'Per PC') {
       updates.supplierRateOverride = getPerPcSupplierRate(val, 'Per PC');
     }
@@ -493,7 +498,7 @@ export default function AddClientModal({ onClose, userFirstName, userEmail, onRe
               {sukiId && (
                 <div className="flex items-start gap-1 mt-1 text-[10px] rounded px-2 py-1 text-primary bg-primary/10 border border-primary/30">
                   <Info className="w-3 h-3 mt-0.5 shrink-0" />
-                  <span>Suki reseller {sukiId}. {sukiDayRate ? `Rate filled in: gold rate of the day + making charge = AED ${sukiDayRate}.` : form.category ? 'Type the gold rate for this day in Daily Rates first, or type the selling rate by hand.' : 'Pick the category and the reseller rate fills in.'}</span>
+                  <span>Suki reseller {sukiId}. {sukiDayRate ? `Rate filled in: newest gold rate + making charge = AED ${sukiDayRate}.` : form.category ? 'No gold rate for this item on this day. Type it in Daily Rates first, or type the selling rate by hand.' : 'Pick the category and the reseller rate fills in.'}</span>
                 </div>
               )}
               {duplicateNameWarning && (

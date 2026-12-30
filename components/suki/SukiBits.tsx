@@ -1,13 +1,14 @@
 "use client";
 
+import { useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import type { DatabaseRowType } from '@/types';
 import { Button } from '@/components/ui/button';
-import { karatOf } from '@/lib/resellers';
 import { isPerPiece } from '@/lib/calculations';
 import { dayKey } from '@/lib/fulfilment';
 import { metalOf } from '@/lib/metal';
-import { calcStamps, calcText, hasCard, noStampReason, stampsText, sumSukiGrams } from '@/lib/suki';
+import { calcStamps, calcText, hasCard, noStampReason, stampsText, sukiRate, sukiType, sumSukiGrams } from '@/lib/suki';
+import { clock12 } from '@/lib/ratesStore';
 import { useSuki } from './SukiProvider';
 
 const chip = 'inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full border';
@@ -49,26 +50,42 @@ export function SukiPickupHint({ records }: { records: DatabaseRowType[] }) {
   );
 }
 
-/** Open gold orders of a suki reseller that don't have the suki reseller price of their day. */
+/** Open gold orders of a suki reseller that don't have a suki reseller price of their day. */
 export function SukiRateNotice({ records }: { records: DatabaseRowType[] }) {
   const suki = useSuki();
+  const [pick, setPick] = useState('');
   const s = suki && records.length ? suki.stateOf(records[0]) : undefined;
   const u = s?.card?.unlock;
   if (!suki || !u) return null;
-  const rows = records.filter(r => dayKey(r.dateOfLive) >= u.day && metalOf(r) === 'gold' && !isPerPiece(r) && Number(r.grams) > 0 && karatOf(r.category ?? '') && (r.currency || 'AED') === 'AED');
-  if (!rows.length) return <p className="text-xs rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 mb-3">Suki reseller <b className="text-primary">{u.id}</b>. New gold orders get the reseller rate. These orders are from before, so they keep their price.</p>;
-  const rate = (r: DatabaseRowType) => suki.rateOn(r.category ?? '', dayKey(r.dateOfLive));
-  const missing = [...new Set(rows.filter(r => !rate(r)).map(r => dayKey(r.dateOfLive)))];
-  const wrong = rows.filter(r => rate(r) && rate(r) !== Number(r.clientRate));
+  const rows = records.filter(r => dayKey(r.dateOfLive) >= u.day && metalOf(r) === 'gold' && !isPerPiece(r) && Number(r.grams) > 0 && sukiType(r, suki.cfg) && (r.currency || 'AED') === 'AED');
+  if (!rows.length) return <p className="text-xs rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 mb-3">Suki reseller <b className="text-primary">{u.id}</b>. New gold orders get the reseller rate. These orders keep their price.</p>;
+  const rates = (r: DatabaseRowType) => suki.ratesOn(r, dayKey(r.dateOfLive));
+  // The gold rate moves during the day: a price from any rate of that day, or from the gold rate saved on the order, is right and stays.
+  const own = (r: DatabaseRowType) => sukiRate(r, ['', Number(r.goldRate) || 0, Number(r.goldRate) || 0], suki.cfg);
+  const right = (r: DatabaseRowType) => [own(r), ...rates(r).map(x => x.rate)].some(x => x > 0 && x === Number(r.clientRate));
+  const open = rows.filter(r => !right(r));
+  const missing = [...new Set(open.filter(r => !rates(r).length).map(r => `${dayKey(r.dateOfLive)} (${sukiType(r, suki.cfg) === '24K' ? '24K' : '18K'})`))];
+  const wrong = open.filter(r => rates(r).length);
+  const times = [...new Set(wrong.flatMap(r => rates(r).map(x => x.at)))].sort();
+  const time = times.includes(pick) ? pick : times.at(-1) ?? '';
+  // The rate of the chosen time; an order of a day without that time gets the last one before it.
+  const rate = (r: DatabaseRowType) => (rates(r).filter(x => x.at <= time).at(-1) ?? rates(r)[0]).rate;
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 mb-3">
       <p className="flex-1 basis-56">
         Suki reseller <b className="text-primary">{u.id}</b>.{' '}
-        {missing.length ? `Type the gold rate for ${missing.join(', ')} in Daily Rates to get the reseller price.`
-          : wrong.length ? `Reseller rate: ${wrong.map(r => `${r.itemDescription}, AED ${rate(r)} (now ${r.clientRate || 0})`).join('; ')}.`
-            : 'Reseller rate is on these orders.'}
+        {wrong.length > 0 && `Reseller rate: ${wrong.map(r => `${r.itemDescription}, AED ${rate(r)} (now ${r.clientRate || 0})`).join('; ')}. `}
+        {missing.length > 0 && `Type the gold rate for ${missing.join(', ')} in Daily Rates to get the reseller price.`}
+        {!open.length && 'Reseller rate is on these orders.'}
       </p>
-      {wrong.length > 0 && suki.can.staff && <Button size="sm" onClick={() => { for (const r of wrong) void suki.onUpdate(r.id, { clientRate: rate(r) }); }}>Use reseller rate</Button>}
+      {wrong.length > 0 && suki.can.staff && (<>
+        {times.length > 1 && (
+          <select aria-label="Gold rate of which time" value={time} onChange={e => setPick(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2">
+            {times.map(t => <option key={t} value={t}>{t ? `Gold rate of ${clock12(t)}` : 'First gold rate'}</option>)}
+          </select>
+        )}
+        <Button size="sm" onClick={() => { for (const r of wrong) void suki.onUpdate(r.id, { clientRate: rate(r) }); }}>Use reseller rate</Button>
+      </>)}
     </div>
   );
 }

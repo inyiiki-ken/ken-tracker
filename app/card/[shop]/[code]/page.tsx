@@ -7,7 +7,8 @@ import { gramsPerStamp, MAX_STAMPS, restartedOn, stampsText } from "@/lib/suki";
 /**
  * A customer's own suki card, opened from their private link or the QR code on
  * the printed card. No sign in: whoever has the link sees the name, the stamps
- * and the rewards, and nothing else about the customer.
+ * and the rewards, and nothing else about the customer. Never the reseller
+ * price: customers ask the shop for it.
  */
 export const dynamic = "force-dynamic";
 export const viewport: Viewport = { themeColor: "#0b0a09", width: "device-width", initialScale: 1, maximumScale: 5 };
@@ -44,7 +45,7 @@ export default async function CardPage({ params }: { params: { shop: string; cod
     <main className="suki-page">
       <SukiCardFace name={card.name} count={count} rewards={cfg.rewards.map((r) => r.n)} resellerId={card.unlock?.id} grams={gramsPerStamp(cfg, today)} shop={brand.companyName} logo={logo} />
       {!card.unlock && count >= MAX_STAMPS && <p className="suki-say">Your card is full. We will message you when your reseller rate is on.</p>}
-      {card.unlock && <p className="suki-say">Your reseller rate is on for new gold orders. Show your reseller ID at the shop.</p>}
+      {card.unlock && <p className="suki-say">Your reseller rate is on for new gold orders. Message us to ask for the rate, and show your reseller ID at the shop.</p>}
       <h2>Your rewards</h2>
       <ul>
         {rewards.map((r) => <li key={r.n}><span><b>{stampsText(r.n)}</b>{r.text}</span><i data-ok={r.n <= count || undefined}>{r.state}</i></li>)}

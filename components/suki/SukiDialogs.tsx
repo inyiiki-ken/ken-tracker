@@ -191,11 +191,9 @@ function CardWindow({ ctx, s, onClose }: { ctx: SukiCtx; s: SukiState; onClose: 
             </li>
           </ul>
           {s.card?.unlock && can.staff && (<>
-            <h3 className={h3}>Reseller rate today, per gram</h3>
-            <p className="text-sm">{ctx.goldToday
-              ? (['18K', 'SP', 'EF'] as const).map(k => `${k} AED ${ctx.rateOn(k, today)}`).join(' · ')
-              : 'Waiting for today’s gold rate.'}</p>
-            <p className="text-xs text-muted-foreground">Today’s gold rate + making charge. For all new gold orders since {formatDate(s.card.unlock.day)}.</p>
+            <h3 className={h3}>Reseller rate now, per gram</h3>
+            <p className="text-sm">{ctx.goldToday ? ctx.rateLine : 'Waiting for today’s gold rate.'}</p>
+            <p className="text-xs text-muted-foreground">Only staff see this, never the customer. Newest gold rate + making charge. For all new gold orders since {formatDate(s.card.unlock.day)}.</p>
           </>)}
           {can.staff && (<>
             <h3 className={h3}>Stamp history</h3>

@@ -53,8 +53,8 @@ assert.equal(count([], { cards: [card({ unlock: { id: 'CR-0001', day: '2027-01-0
 // A card kept under the name still belongs to the customer once she has an ID.
 assert.equal(state([row(1, 5)], { cards: [card({ key: 'anacruz', phone: '0501112222' })] }).phone, '0501112222');
 // Reseller price: that day's gold rate + making charge.
-assert.equal(S.sukiRate('Gold Normal', 400, cfg), 425);
-assert.equal(S.sukiRate('Gold Normal', 0, cfg), 0);
+assert.equal(S.sukiRate({ category: 'Gold Normal' }, ['', 400, 0], cfg), 425);
+assert.equal(S.sukiRate({ category: 'Gold Normal' }, ['', 0, 0], cfg), 0);
 // Merging keeps the first link and never reuses the other reseller ID.
 const m = S.mergeCards(card({ links: ['a'], unlock: { id: 'CR-0001', day: 'd', by: 'x' } }), card({ links: ['b'], phone: '050', unlock: { id: 'CR-0002', day: 'd', by: 'x' } }));
 assert.deepEqual([m.links, m.unlock.id, m.phone, S.nextSukiId([m], 'CR')], [['a', 'b'], 'CR-0001', '050', 'CR-0003']);
@@ -65,4 +65,25 @@ assert.equal(S.waNumber('12'), '');
 const qr = qrMatrix('https://ken-tracker-olive.vercel.app/card/crown-ab12/AbCdEfGh12345678');
 assert.equal(qr.length, 37);
 for (const [x, y] of [[0, 0], [30, 0], [0, 30]]) assert.ok(qr[y][x] && qr[y + 3][x + 3] && !qr[y + 1][x + 1]);
+// Gold rates: each carat its own, several a day, saved sales never repriced.
+const mc = { ...cfg, mc: { '18K': 25, SP: 30, EF: 35, '24K': 8 } };
+const g = ['14:00', 380, 430];
+assert.deepEqual([{ category: 'Gold Normal', tog: '18K' }, { category: 'Special Price' }, { category: 'Special Price EF', tog: '18K' }, { category: 'Gold Bar', tog: '24K' },
+  { category: 'Gold Normal', tog: '24K' }, { category: 'Gold Normal', tog: '22K' }, { category: 'Per PC', tog: '18K' }].map(i => S.sukiRate(i, g, mc)), [405, 410, 415, 438, 438, 0, 0]);
+assert.equal(S.sukiRate({ category: 'Gold Bar', tog: '24K' }, g, cfg), 0);
+assert.equal(S.sukiRate({ category: 'Gold Bar', tog: '24K' }, ['', 380, 0], mc), 0);
+const Rt = require('../lib/ratesStore.ts');
+const day = '2027-01-05';
+Rt.saveRatesForDate(day, { ...Rt.DEFAULT_RATES, goldRate: 370 });
+assert.deepEqual(Rt.goldTimesFor(day), []);
+Rt.lockRatesForDate(day);
+assert.deepEqual(Rt.goldTimesFor(day), [['', 370, 0]]);
+Rt.setGoldTimes(day, [['09:00', 375, 420], ['14:05', 380, 430]]);
+assert.equal(Rt.getRatesForDate(day).goldRate, 380);
+Rt.saveRatesForDate(day, Rt.getRatesForDate(day)); // what Add Client does
+assert.equal(Rt.goldTimesFor(day).length, 2);
+Rt.addGoldRate(day, 380, 430);
+assert.equal(Rt.goldTimesFor(day).length, 2);
+assert.equal(Rt.clock12('14:05') + Rt.clock12('00:30'), '2:05 PM12:30 AM');
+
 console.log('Suki card rules: ok');
