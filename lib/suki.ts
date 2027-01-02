@@ -76,6 +76,10 @@ export interface SukiCard {
   /** customerId, or the name key when the customer has none. */
   key: string;
   name: string;
+  /** The name the customer chose for their own card. Only shown on the card; orders keep `name`. */
+  nick?: string;
+  /** When they changed it (newest last), to limit how often. */
+  nickAt?: string[];
   phone: string;
   createdAt: string;
   createdBy: string;
@@ -96,6 +100,15 @@ export interface SukiCard {
   stored?: number;
 }
 
+export const MAX_NICK = 30;
+/** A name a customer typed for their card: tidy, or '' when it can't be used. */
+export function cleanNick(v: unknown): string {
+  const t = String(v ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!t || [...t].length > MAX_NICK || !/\p{L}/u.test(t)) return '';
+  // Letters, numbers and normal name marks only: no links, no code.
+  return /^[\p{L}\p{M}\p{N} .,'’&()\-]+$/u.test(t) && !/\bwww\b|\.(com|net|org|info|shop|link|ae|ph|me|io|ly|co)\b/i.test(t) ? t : '';
+}
+
 /** More than a saved count: made for the customer, or touched by staff. */
 export const hasCard = (c: SukiCard | null | undefined) => !!c && !!(c.createdAt || c.unlock || c.fixes.length || c.removed.length || c.given.length);
 
@@ -111,7 +124,7 @@ export function mergeCards(a: SukiCard, b: SukiCard): SukiCard {
   const retired = a.unlock && b.unlock && a.unlock.id !== b.unlock.id ? [b.unlock.id] : [];
   return {
     ...a,
-    name: a.name || b.name, phone: a.phone || b.phone,
+    name: a.name || b.name, nick: a.nick || b.nick, phone: a.phone || b.phone,
     createdAt: first?.createdAt ?? '', createdBy: first?.createdBy ?? '',
     waOk: a.waOk || b.waOk,
     fixes: all(a.fixes, b.fixes).sort(by(f => f.at)),
@@ -186,12 +199,15 @@ export interface SukiInput {
 export function buildSuki({ records, cfg, cards, isReseller, dueOf }: SukiInput): Map<string, SukiState> {
   const out = new Map<string, SukiState>();
   const cardOf = new Map(cards.map(c => [c.key, c]));
+  // ... also when staff corrected the name on such a card.
+  const cardOfName = new Map(cards.filter(c => !/^CUST/i.test(c.key)).map(c => [customerKey(c.name), c]));
   // A card made before the customer had an ID is kept under the name.
   const used = new Set<string>();
+  const byName = (name: string) => { const c = cardOfName.get(customerKey(name)); return c && !used.has(c.key) ? c : null; };
   const get = (key: string, name: string) => {
     let s = out.get(key);
     if (!s) {
-      const card = cardOf.get(key) ?? cardOf.get(customerKey(name)) ?? null;
+      const card = cardOf.get(key) ?? cardOf.get(customerKey(name)) ?? byName(name);
       if (card) used.add(card.key);
       s = { key, name: card?.name || name, phone: card?.phone || '', reseller: isReseller(name), card, count: 0, lines: [], gramsByDay: {}, unpaidIds: [], lastPurchase: '' };
       out.set(key, s);
@@ -272,11 +288,24 @@ export function calcStamps(adding: number, s: SukiState | undefined, cfg: SukiCo
   const gain = Math.min(dayStamps - stampsFor(before, per), MAX_STAMPS - have);
   return { before, adding, total, have, gain, dayStamps, more: r2((dayStamps + 1) * per - total), fills: have + gain >= MAX_STAMPS };
 }
+/** What this customer already bought at the counter today, newest last. */
+export function walkInsOf(records: DatabaseRowType[], s: Pick<SukiState, 'key'> | undefined, day: string): DatabaseRowType[] {
+  if (!s) return [];
+  return records.filter(r => sukiKeyOf(r) === s.key && isWalkIn(r) && isTaken(r) && takenDay(r) === day)
+    .sort((a, b) => String(a.deliveredDate ?? '').localeCompare(String(b.deliveredDate ?? '')) || a.id - b.id);
+}
+/** "13 g today = 2 stamps. 2 g more makes 3." or '' when more gold gives no stamp. */
+export function moreText(s: SukiState, cfg: SukiConfig, day: string): string {
+  const k = calcStamps(0, s, cfg, day);
+  if (!k.before || s.reseller || s.card?.unlock || s.count >= MAX_STAMPS) return '';
+  return `${k.before} g today${k.dayStamps ? ` = ${stampsText(k.dayStamps)}` : ', no stamp yet'}. ${k.more} g more makes ${k.dayStamps + 1}.`;
+}
 export function calcText(k: StampCalc): { grams: string; gain: string; rest: string } {
   return {
-    grams: k.before ? `${k.before} g today + ${k.adding} g` : `${k.total} g`,
-    gain: k.gain > 0 ? stampsText(k.gain) : 'no stamp yet',
-    rest: k.fills ? 'This fills the card.' : `${k.more} g more makes ${k.before ? '1 more' : k.dayStamps + 1}.`,
+    grams: k.before && k.adding ? `${k.total} g today (${k.before} + ${k.adding})` : `${k.total} g`,
+    // The whole day's stamps, and how many of them are new when they already bought today.
+    gain: !k.dayStamps ? 'no stamp yet' : k.before && k.adding ? `${stampsText(k.dayStamps)} (${k.gain || 'none'} new)` : stampsText(k.dayStamps),
+    rest: k.fills ? 'This fills the card.' : `${k.more} g more makes ${k.dayStamps + 1}.`,
   };
 }
 

@@ -11,7 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { getTabConfig, saveTabConfig } from '@/lib/api';
 import { customerKey } from '@/lib/customerId';
 import { formatDate } from '@/lib/formatters';
-import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, MSG_LABEL, r2, rewardsReady, startsText, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
+import { gramsPerStamp, hasCard, isQuiet, MAX_STAMPS, moreText, MSG_LABEL, r2, rewardsReady, startsText, walkInsOf, type MsgKey, type SukiConfig, type SukiState } from '@/lib/suki';
 import { useSuki, type SukiCtx } from './SukiProvider';
 import TodayGold from './TodayGold';
 
@@ -76,7 +76,7 @@ function Cards({ ctx, query }: { ctx: SukiCtx; query: string }) {
   const [f, setF] = useState('all');
   const list = useMemo(() => {
     const q = customerKey(query);
-    return [...states.values()].filter(s => !s.reseller && (s.count > 0 || hasCard(s.card)) && (!q || customerKey(s.name).includes(q) || (/\d/.test(q) && s.phone.replace(/\D/g, '').includes(q)) || customerKey(s.card?.unlock?.id ?? '').includes(q)))
+    return [...states.values()].filter(s => !s.reseller && (s.count > 0 || hasCard(s.card)) && (!q || customerKey(s.name).includes(q) || customerKey(s.card?.nick ?? '').includes(q) || (/\d/.test(q) && s.phone.replace(/\D/g, '').includes(q)) || customerKey(s.card?.unlock?.id ?? '').includes(q)))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [states, query]);
   const FILTERS: [string, string, (s: SukiState) => boolean][] = [
@@ -88,12 +88,27 @@ function Cards({ ctx, query }: { ctx: SukiCtx; query: string }) {
     ['full', 'Waiting for Unlock', s => s.count >= MAX_STAMPS && !s.card?.unlock],
     ['on', 'Reseller rate on', s => !!s.card?.unlock],
   ];
+  // Also people without a stamp yet: they are the ones to convince.
+  const q = customerKey(query);
+  const boughtToday = useMemo(() => [...states.values()].filter(s => !s.reseller && (s.gramsByDay[today] || walkInsOf(ctx.records, s, today).length)).sort((a, b) => a.name.localeCompare(b.name)), [states, ctx.records, today])
+    .filter(s => !q || customerKey(s.name).includes(q));
   const pick = FILTERS.find(x => x[0] === f)![2];
   const quiet = list.filter(s => isQuiet(s, cfg, today));
   const tag = 'text-[11px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap';
   const row = 'flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5';
   return (<>
     {cfg.start > today && <p role="status" className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">{startsText(cfg)}</p>}
+    {can.staff && boughtToday.length > 0 && (
+      <section className="space-y-2">
+        <h2 className="font-cinzel text-sm text-primary">Bought today</h2>
+        {boughtToday.map(s => (
+          <div key={s.key} className={row}>
+            <div className="flex-1 basis-56 min-w-0"><b>{s.name}</b><p className="text-sm text-muted-foreground">{s.unpaidIds.length && !s.gramsByDay[today] ? 'Not fully paid yet, so stamps wait.' : moreText(s, cfg, today) || 'Add another item to today’s purchase.'}</p></div>
+            <Button size="sm" onClick={() => ctx.open({ t: 'walk', key: s.key })}><Plus /> Add more</Button>
+          </div>
+        ))}
+      </section>
+    )}
     {quiet.length > 0 && (
       <section className="space-y-2">
         <h2 className="font-cinzel text-sm text-primary">No purchase for {cfg.months} months</h2>

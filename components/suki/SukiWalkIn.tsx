@@ -12,11 +12,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { createRecord } from '@/lib/api';
 import { buildAccounts } from '@/lib/accountsLedger';
 import { calcItemCostAED, calcItemPriceAED, roundPrice } from '@/lib/calculations';
+import { customerKey } from '@/lib/customerId';
 import { normalizeMinerName } from '@/lib/formatters';
 import { getOptions } from '@/lib/optionsConfig';
 import { getMakingCharge, getPerPcRate } from '@/lib/pricingConfig';
 import { getRatesForDate } from '@/lib/ratesStore';
-import { calcStamps, calcText, noStampReason, r2, sumSukiGrams, waNumber } from '@/lib/suki';
+import { calcStamps, calcText, moreText, noStampReason, r2, sumSukiGrams, waNumber, walkInsOf, type SukiState } from '@/lib/suki';
 import type { SukiCtx } from './SukiProvider';
 import TodayGold from './TodayGold';
 
@@ -36,11 +37,14 @@ const aed = (n: number) => `AED ${n.toLocaleString('en-US', { minimumFractionDig
 let seq = 1;
 const blank = (): Item => ({ id: seq++, what: '', type: '18K', grams: '', rate: '' });
 
-/** Walk-in sale at the counter: saved as normal In-Store orders, already Picked Up. */
-export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: () => void }) {
+/**
+ * Walk-in sale at the counter: saved as normal In-Store orders, already Picked Up.
+ * `who`: a customer who wants to add more. Paid items join their paid walk-in of today.
+ */
+export default function SukiWalkIn({ ctx, who, onClose }: { ctx: SukiCtx; who?: SukiState; onClose: () => void }) {
   const { today } = ctx;
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
+  const [name, setName] = useState(who?.name ?? '');
+  const [phone, setPhone] = useState(who?.phone ?? '');
   const [items, setItems] = useState<Item[]>(() => [blank()]);
   const methods = useMemo(() => {
     const list = getOptions('modeOfPayment').filter(m => !/\bcod\b|pick|meet|international|pullout|layaway/i.test(m));
@@ -55,7 +59,17 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
   // Items that reached the sheet before a save failed: trying again must not add them twice.
   const tried = useRef<{ stamp: string; ok: Set<number> }>({ stamp: '', ok: new Set() });
 
-  const s = ctx.byName(name);
+  const joined = useRef<DatabaseRowType[] | null>(null);
+
+  const s = who && customerKey(name) === customerKey(who.name) ? ctx.states.get(who.key) : ctx.byName(name);
+  // Today's earlier walk-in of this customer (never the items being saved right now).
+  const last = useMemo(() => {
+    const mine = walkInsOf(ctx.records, s, today).filter(r => !tried.current.stamp || !r.rowKey?.startsWith(`R-W${tried.current.stamp}-`));
+    const id = mine.at(-1)?.shipmentId;
+    return id ? mine.filter(r => r.shipmentId === id) : [];
+  }, [ctx.records, s, today]);
+  // Only when both are paid: an open balance must not hold back stamps already given.
+  const join = last.length > 0 && full && !last.some(r => s?.unpaidIds.includes(r.id)) ? last : null;
   const suki = s?.card?.unlock;
   // A suki reseller's price fills in by itself; anything typed by hand wins.
   useEffect(() => {
@@ -81,7 +95,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
       const what = (i.what.trim() || `${i.type === 'Per piece' ? 'Item' : i.type}${/bar/i.test(i.type) ? '' : i.type === 'Per piece' ? '' : ' item'}`).toUpperCase();
       return {
         id: -1 - n,
-        minerName: normalizeMinerName(name) || 'WALK-IN',
+        minerName: last[0]?.minerName || normalizeMinerName(name) || 'WALK-IN',
         itemDescription: i.type === 'Gold bar' && !/\bbar/i.test(what) ? `GOLD BAR ${what}` : what,
         category: t.category, tog: t.tog,
         grams: parseFloat(i.grams) || undefined,
@@ -90,13 +104,17 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
         supplierRate: (i.type === 'Per piece' ? getPerPcRate(t.tog) : goldRate ? goldRate + (Number(mc) || 0) : undefined) as never,
         currency: 'AED', modeOfPayment: method, modeOfSale: 'In-Store', page: 'Walk-in',
         locationOfMiner: 'Local', clientNumber: phone.trim() || undefined, customerId: s?.key.startsWith('CUST') ? s.key : undefined,
-        status: 'Picked Up', dateOfLive: today, deliveredDate: now, shipmentId: `shipment:${now}`,
+        status: 'Picked Up', dateOfLive: today, deliveredDate: now, shipmentId: join?.[0].shipmentId || `shipment:${now}`,
       } as DatabaseRowType;
     });
-  }, [items, name, phone, method, today, ctx.goldToday, ctx.gold24Today, s?.key]);
+  }, [items, name, phone, method, today, ctx.goldToday, ctx.gold24Today, s?.key, last, join]);
 
   // Same total as Accounts and the invoice (card fee included).
-  const total = useMemo(() => r2(buildAccounts(rows)[0]?.batches.reduce((t, b) => t + b.charges, 0) ?? 0), [rows]);
+  // Joined to an earlier walk-in: what the new items add to it.
+  const total = useMemo(() => {
+    const charges = (list: DatabaseRowType[]) => buildAccounts(list).reduce((t, a) => t + a.charges, 0);
+    return r2(join ? charges([...join, ...rows]) - charges(join) : charges(rows));
+  }, [rows, join]);
   const plain = r2(rows.reduce((t, r) => t + calcItemPriceAED(r), 0));
   const paidNow = full ? total : r2(parseFloat(paid) || 0);
   const grams = sumSukiGrams(rows);
@@ -111,6 +129,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
     if (rows.some(r => !calcItemPriceAED(r))) { toast.error('Every item needs grams and a rate, or a price.'); return; }
     if (!full && paidNow > total) { toast.error('The amount paid is more than the total.'); return; }
     setBusy(true);
+    joined.current = join;
     const t = tried.current;
     t.stamp ||= Date.now().toString(36).toUpperCase();
     const keys = items.map(i => `R-W${t.stamp}-${i.id}`);
@@ -141,7 +160,9 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
     if (got.length < saved.length) return;
     done.current = true;
     void (async () => {
-      await ctx.numberInvoice(got).catch(() => toast.error('Saved, but the invoice number was not made. Tap Gen in Admin.'));
+      // A joined walk-in without a number yet gets the new one too.
+      const number = joined.current?.[0].invoiceNumber;
+      await ctx.numberInvoice(number ? got : [...(joined.current ?? []), ...got], number).catch(() => toast.error('Saved, but the invoice number was not made. Tap Gen in Admin.'));
       toast.success('Walk-in saved');
       onClose();
       ctx.afterTaken(got.map(r => r.id), { invoice: true });
@@ -151,7 +172,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
   return (
     <Dialog open onOpenChange={o => { if (!o && !busy) onClose(); }}>
       <DialogContent className="max-w-2xl w-[calc(100vw-1.5rem)] rounded-lg bg-card border-border max-h-[92dvh] p-4 sm:p-6" aria-describedby={undefined}>
-        <DialogHeader><DialogTitle className="font-cinzel text-primary text-left">New walk-in</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle className="font-cinzel text-primary text-left">{who ? `Add more for ${who.name}` : 'New walk-in'}</DialogTitle></DialogHeader>
         <TodayGold ctx={ctx} counter />
         <form onSubmit={save} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -163,6 +184,14 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
             </div>
             <div><Label htmlFor="wk-tel">Mobile number</Label><Input id="wk-tel" type="tel" autoComplete="off" placeholder="05X XXX XXXX" value={phone} onChange={e => setPhone(e.target.value)} className="mt-1 h-10 bg-background" /></div>
           </div>
+          {s && last.length > 0 && (
+            <div id="wk-today" className="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm space-y-1">
+              <p className="font-semibold">Already bought today{last[0].invoiceNumber ? `, invoice ${last[0].invoiceNumber}` : ''}</p>
+              <ul>{last.map(r => <li key={r.id} className="flex justify-between gap-3"><span>{r.itemDescription}{Number(r.grams) ? `, ${Number(r.grams)} g` : ''}</span><span className="shrink-0">{aed(calcItemPriceAED(r))}</span></li>)}</ul>
+              {moreText(s, ctx.cfg, today) && <p className="text-primary">{moreText(s, ctx.cfg, today)}</p>}
+              <p className="text-xs text-muted-foreground">{join ? 'Type only the new items. They go on the same invoice.' : 'Type only the new items. They get their own invoice, because not everything is fully paid.'}</p>
+            </div>
+          )}
           <div className="space-y-3">
             {items.map((i, n) => {
               const pc = i.type === 'Per piece';
@@ -198,7 +227,7 @@ export default function SukiWalkIn({ ctx, onClose }: { ctx: SukiCtx; onClose: ()
               : why ? <span className="text-muted-foreground">{why}</span>
                 : <>{tx.grams} = <b className="text-primary">{tx.gain}</b>. {tx.rest}{!full && ' Stamps wait until it is fully paid.'}</>}</p>
           </div>
-          <div className="flex gap-2"><Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save walk-in'}</Button><Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button></div>
+          <div className="flex gap-2"><Button type="submit" disabled={busy}>{busy ? 'Saving…' : who ? 'Save new items' : 'Save walk-in'}</Button><Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button></div>
         </form>
       </DialogContent>
     </Dialog>

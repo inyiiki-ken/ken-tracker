@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import SukiCardFace from "@/components/suki/SukiCardFace";
+import SukiOwnCard from "@/components/suki/SukiOwnCard";
 import { DEFAULT_BRAND_SETTINGS, type BrandSettings } from "@/lib/brandSettings";
 import { readPublicCard } from "@/lib/google-sheets/sukiStore";
 import { gramsPerStamp, MAX_STAMPS, restartedOn, stampsText } from "@/lib/suki";
@@ -8,7 +8,8 @@ import { gramsPerStamp, MAX_STAMPS, restartedOn, stampsText } from "@/lib/suki";
  * A customer's own suki card, opened from their private link or the QR code on
  * the printed card. No sign in: whoever has the link sees the name, the stamps
  * and the rewards, and nothing else about the customer. Never the reseller
- * price: customers ask the shop for it.
+ * price: customers ask the shop for it. The name on the card is the only thing
+ * they can change here.
  */
 export const dynamic = "force-dynamic";
 export const viewport: Viewport = { themeColor: "#0b0a09", width: "device-width", initialScale: 1, maximumScale: 5 };
@@ -43,7 +44,7 @@ export default async function CardPage({ params }: { params: { shop: string; cod
   const today = new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10);
   return (
     <main className="suki-page">
-      <SukiCardFace name={card.name} count={count} rewards={cfg.rewards.map((r) => r.n)} resellerId={card.unlock?.id} grams={gramsPerStamp(cfg, today)} shop={brand.companyName} logo={logo} />
+      <SukiOwnCard shopId={decodeURIComponent(params.shop)} code={params.code} name={card.nick || card.name} count={count} rewards={cfg.rewards.map((r) => r.n)} resellerId={card.unlock?.id} grams={gramsPerStamp(cfg, today)} shop={brand.companyName} logo={logo} />
       {!card.unlock && count >= MAX_STAMPS && <p className="suki-say">Your card is full. We will message you when your reseller rate is on.</p>}
       {card.unlock && <p className="suki-say">Your reseller rate is on for new gold orders. Message us to ask for the rate, and show your reseller ID at the shop.</p>}
       <h2>Your rewards</h2>

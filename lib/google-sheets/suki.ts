@@ -34,6 +34,7 @@ export async function syncSukiCounts(params: { counts: { key: string; name: stri
 
 export type SukiOp =
   | { op: "create"; name: string; phone: string; waOk: boolean }
+  | { op: "ownName" }
   | { op: "give"; n: number; text: string }
   | { op: "unlock"; prefix: string }
   | { op: "keep" }
@@ -71,6 +72,9 @@ export async function updateSukiCard(params: { key: string; name: string; change
         card.waOk = change.waOk;
         if (!card.createdAt) { card.createdAt = at; card.createdBy = by; }
         if (!card.links?.length) card.links = [newCode()];
+        break;
+      case "ownName":
+        delete card.nick;
         break;
       case "give": {
         const since = restartedOn(card);
