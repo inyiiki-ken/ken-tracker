@@ -16,6 +16,7 @@ import { formatDate } from '@/lib/formatters';
 import { customerKey } from '@/lib/customerId';
 import { fillMessage, firstName, MAX_STAMPS, MSG_LABEL, moreText, rewardsReady, stampsText, waNumber, type MsgKey, type SukiState } from '@/lib/suki';
 import SukiCardView from './SukiCardView';
+import { NameAskButtons } from './SukiNameAsk';
 import SukiWalkIn from './SukiWalkIn';
 import type { SukiCtx } from './SukiProvider';
 
@@ -185,8 +186,14 @@ function CardWindow({ ctx, s, onClose }: { ctx: SukiCtx; s: SukiState; onClose: 
               {ctx.linkOf(s) && <Button variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText(ctx.linkOf(s)).then(() => toast.success('Card link copied'), () => toast.error('Could not copy'))}><Link2 /> Copy card link</Button>}
             </div>
           )}
+          {can.staff && s.card?.ask && (
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-sm">
+              <p className="flex-1 basis-40">The customer wants a new name on the card: <b>{s.card.ask.name}</b>{!can.admin && ' (waiting for an admin)'}</p>
+              <NameAskButtons key={s.card.ask.name} ctx={ctx} s={s} />
+            </div>
+          )}
           {can.staff && s.card?.nick && (
-            <p className="text-xs text-muted-foreground text-center">The customer changed the name on the card to <b className="text-foreground">{s.card.nick}</b>. Orders still say {s.name}. <button type="button" disabled={busy} className="text-primary underline" onClick={() => run({ op: 'ownName' })}>Put {s.name} back</button></p>
+            <p className="text-xs text-muted-foreground text-center">The card says <b className="text-foreground">{s.card.nick}</b>, the name the customer asked for. Orders still say {s.name}. <button type="button" disabled={busy} className="text-primary underline" onClick={() => run({ op: 'ownName' })}>Put {s.name} back</button></p>
           )}
           {print && <p className="text-xs text-muted-foreground text-center">{ctx.linkOf(s) ? 'The QR code opens this customer’s own card, always with the newest count.' : 'Create the card first to get its QR code.'}</p>}
         </div>

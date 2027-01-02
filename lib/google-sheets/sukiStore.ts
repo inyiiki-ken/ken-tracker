@@ -188,30 +188,42 @@ export async function readPublicCard(tenantId: string, code: string): Promise<Pu
   return card ? { card, ...rest } : null;
 }
 
-const RENAMES_A_DAY = 5;
+const ASKS_A_DAY = 5;
+const BAD_LINK = "This card link does not work. Ask the shop to send you a new one.";
 
 /**
- * The customer behind a private link changes the name shown on their card.
- * Nothing else can be changed without signing in, and orders keep their name.
+ * The customer behind a private link asks for another name on their card. The
+ * card keeps its name until an admin approves it in the app (op "askedName").
+ * Nothing else can be changed without signing in. `waiting` is the name now
+ * waiting for the shop, '' when none is.
  */
-export async function renamePublicCard(tenantId: string, code: string, typed: string): Promise<{ name?: string; error?: string }> {
-  const nick = cleanNick(typed);
-  if (!nick) return { error: `Use letters and numbers only, up to ${MAX_NICK}.` };
-  if (!(await readPublicCard(tenantId, code))) return { error: "This card link does not work. Ask the shop to send you a new one." };
+export async function askPublicCardName(tenantId: string, code: string, typed: string): Promise<{ waiting?: string; error?: string }> {
+  const name = cleanNick(typed);
+  if (!name) return { error: `Use letters and numbers only, up to ${MAX_NICK}.` };
+  if (!(await readPublicCard(tenantId, code))) return { error: BAD_LINK };
   const sheetId = (await shopSheetId(tenantId))!;
   return withSheetWriteLock(async () => {
     const ws = (await getSpreadsheetById(sheetId)).sheetsByTitle[TAB];
     const rows = await ws.getRows();
     const card = toCards(rows, true).find((c) => c.links?.includes(code));
-    if (!card) return { error: "This card link does not work. Ask the shop to send you a new one." };
-    if ((card.nick || card.name) === nick) return { name: nick };
-    const dayAgo = new Date(Date.now() - 864e5).toISOString();
-    const recent = (card.nickAt ?? []).filter((t) => t > dayAgo);
-    if (recent.length >= RENAMES_A_DAY) return { error: "You changed the name many times today. Try again tomorrow." };
-    if (nick === card.name) delete card.nick; else card.nick = nick;
-    card.nickAt = [...recent, new Date().toISOString()];
+    if (!card) return { error: BAD_LINK };
+    if (card.ask?.name === name) return { waiting: name };
+    if ((card.nick || card.name) === name) {
+      // Back to the name already on the card: nothing left to approve.
+      if (!card.ask) return { waiting: "" };
+      delete card.ask;
+    } else {
+      const dayAgo = new Date(Date.now() - 864e5).toISOString();
+      const recent = (card.nickAt ?? []).filter((t) => t > dayAgo);
+      if (recent.length >= ASKS_A_DAY) return { error: "You changed the name many times today. Try again tomorrow." };
+      const at = new Date().toISOString();
+      // Another name while one waits keeps its place in the shop's list.
+      card.ask = { name, at: card.ask?.at ?? at };
+      card.nickAt = [...recent, at];
+    }
+    delete card.askNo;
     await writeCard(ws, rows, card, "customer");
     shops.delete(sheetId);
-    return { name: nick };
+    return { waiting: card.ask?.name ?? "" };
   });
 }

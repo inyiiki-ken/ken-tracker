@@ -78,7 +78,11 @@ export interface SukiCard {
   name: string;
   /** The name the customer chose for their own card. Only shown on the card; orders keep `name`. */
   nick?: string;
-  /** When they changed it (newest last), to limit how often. */
+  /** A new name the customer asked for. The card keeps the old one until an admin approves. */
+  ask?: { name: string; at: string };
+  /** The last name asked for that was declined, so the customer's page can say so. */
+  askNo?: string;
+  /** When they asked (newest last), to limit how often. */
   nickAt?: string[];
   phone: string;
   createdAt: string;
@@ -124,7 +128,7 @@ export function mergeCards(a: SukiCard, b: SukiCard): SukiCard {
   const retired = a.unlock && b.unlock && a.unlock.id !== b.unlock.id ? [b.unlock.id] : [];
   return {
     ...a,
-    name: a.name || b.name, nick: a.nick || b.nick, phone: a.phone || b.phone,
+    name: a.name || b.name, nick: a.nick || b.nick, ask: (a.ask?.at ?? '') >= (b.ask?.at ?? '') ? a.ask : b.ask, phone: a.phone || b.phone,
     createdAt: first?.createdAt ?? '', createdBy: first?.createdBy ?? '',
     waOk: a.waOk || b.waOk,
     fixes: all(a.fixes, b.fixes).sort(by(f => f.at)),
