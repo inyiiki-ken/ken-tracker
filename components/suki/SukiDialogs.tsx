@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { MessageCircle, Copy, FileText, Printer, Gift, Link2, LockOpen, Pencil } from 'lucide-react';
+import { MessageCircle, Copy, FileText, Printer, Gift, Link2, LockOpen, Pencil, Plus } from 'lucide-react';
 import type { DatabaseRowType } from '@/types';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import InvoiceModal from '@/components/InvoiceModal';
 import { useBrand } from '@/components/BrandThemeLoader';
 import { formatDate } from '@/lib/formatters';
 import { customerKey } from '@/lib/customerId';
-import { fillMessage, firstName, MAX_STAMPS, MSG_LABEL, rewardsReady, stampsText, waNumber, type MsgKey, type SukiState } from '@/lib/suki';
+import { fillMessage, firstName, MAX_STAMPS, MSG_LABEL, moreText, rewardsReady, stampsText, waNumber, type MsgKey, type SukiState } from '@/lib/suki';
 import SukiCardView from './SukiCardView';
 import SukiWalkIn from './SukiWalkIn';
 import type { SukiCtx } from './SukiProvider';
@@ -24,7 +24,8 @@ export type SukiWin =
   | { t: 'make'; key: string; k: MsgKey; gained: number; rows?: DatabaseRowType[]; edit?: boolean }
   | { t: 'msg'; key: string; k: MsgKey; gained?: number; rows?: DatabaseRowType[]; vars?: Record<string, string | number> }
   | { t: 'inv'; rows: DatabaseRowType[]; back?: SukiWin }
-  | { t: 'walk' }
+  /** `key`: a customer who adds more. */
+  | { t: 'walk'; key?: string }
   | { t: 'new' };
 
 function Shell({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
@@ -40,7 +41,7 @@ function Shell({ title, onClose, wide, children }: { title: string; onClose: () 
 
 export default function SukiDialogs({ ctx, win }: { ctx: SukiCtx; win: SukiWin }) {
   const close = () => ctx.open(null);
-  if (win.t === 'walk') return <SukiWalkIn ctx={ctx} onClose={close} />;
+  if (win.t === 'walk') return <SukiWalkIn key={win.key ?? ''} ctx={ctx} who={win.key ? ctx.states.get(win.key) : undefined} onClose={close} />;
   if (win.t === 'new') return <Make ctx={ctx} win={{ t: 'make', key: '', k: 'card', gained: 0 }} onClose={close} />;
   if (win.t === 'inv') {
     const ids = new Set(win.rows.map(r => r.id));
@@ -101,11 +102,18 @@ function Message({ ctx, s, win, onClose }: { ctx: SukiCtx; s: SukiState; win: Ex
     gained: win.gained ? stampsText(win.gained) : 'a new stamp', reward: rewardsReady(s, ctx.cfg).map(r => r.text || `reward at ${r.n} stamps`).join(', '), ...win.vars,
   }));
   const num = waNumber(s.phone);
+  const more = moreText(s, ctx.cfg, ctx.today);
   const sent = () => { if (win.k !== 'hint' || s.card?.createdAt) void ctx.change(s, { op: 'log', k: win.k, c: s.count }); };
   return (
     <Shell title={MSG_LABEL[win.k]} onClose={onClose}>
       {win.k !== 'hint' && <SukiCardView s={s} cfg={ctx.cfg} />}
       {win.k === 'full' && <p className="text-sm text-warning">The card is full. {ctx.can.admin ? 'Open the card and tap Unlock to turn on the reseller rate.' : 'Tell the admin, so they can turn on the reseller rate.'}</p>}
+      {win.rows && win.k !== 'hint' && more && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-sm">
+          <p className="flex-1 basis-48">{more}</p>
+          <Button size="sm" variant="outline" onClick={() => ctx.open({ t: 'walk', key: s.key })}><Plus /> Add more</Button>
+        </div>
+      )}
       <div>
         <Label htmlFor="sk-msg">Message to {s.name}. You can change it.</Label>
         <Textarea id="sk-msg" value={text} onChange={e => setText(e.target.value)} className="mt-1 min-h-32 text-sm bg-background" />
@@ -172,9 +180,13 @@ function CardWindow({ ctx, s, onClose }: { ctx: SukiCtx; s: SukiState; onClose: 
           </div>
           {can.staff && s.card?.createdAt && (
             <div className="flex flex-wrap gap-2 justify-center">
+              <Button variant="ghost" size="sm" onClick={() => ctx.open({ t: 'walk', key: s.key })}><Plus /> {s.gramsByDay[today] ? 'Add more' : 'New walk-in'}</Button>
               <Button variant="ghost" size="sm" onClick={() => ctx.open({ t: 'make', key: s.key, k: 'card', gained: 0, edit: true })}><Pencil /> Name or number</Button>
               {ctx.linkOf(s) && <Button variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText(ctx.linkOf(s)).then(() => toast.success('Card link copied'), () => toast.error('Could not copy'))}><Link2 /> Copy card link</Button>}
             </div>
+          )}
+          {can.staff && s.card?.nick && (
+            <p className="text-xs text-muted-foreground text-center">The customer changed the name on the card to <b className="text-foreground">{s.card.nick}</b>. Orders still say {s.name}. <button type="button" disabled={busy} className="text-primary underline" onClick={() => run({ op: 'ownName' })}>Put {s.name} back</button></p>
           )}
           {print && <p className="text-xs text-muted-foreground text-center">{ctx.linkOf(s) ? 'The QR code opens this customer’s own card, always with the newest count.' : 'Create the card first to get its QR code.'}</p>}
         </div>

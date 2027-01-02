@@ -42,7 +42,7 @@ export function SukiPickupHint({ records }: { records: DatabaseRowType[] }) {
         {why || <>{t.grams} = <b>{t.gain}</b>. {t.rest}</>}
       </p>
       {!why && !k.fills && s && (
-        <Button size="sm" variant="outline" onClick={() => suki.open({ t: 'msg', key: s.key, k: 'hint', vars: { grams: k.total, gained: t.gain, more: k.more, next: k.before ? '1 more stamp' : stampsText(k.dayStamps + 1) } })}>
+        <Button size="sm" variant="outline" onClick={() => suki.open({ t: 'msg', key: s.key, k: 'hint', vars: { grams: k.total, gained: k.dayStamps ? stampsText(k.dayStamps) : 'no stamp yet', more: k.more, next: stampsText(k.dayStamps + 1) } })}>
           <MessageCircle /> Tell customer
         </Button>
       )}

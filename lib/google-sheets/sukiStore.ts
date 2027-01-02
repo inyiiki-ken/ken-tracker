@@ -8,7 +8,7 @@ import { getActiveDoc } from "./tenant-context";
 import { getActiveSheetId, getTenantById, getTenants, isMultiTenant } from "./tenancy-core";
 import { SHEET_ID } from "./sheet-config";
 import { PUBLIC_SITE_URL } from "@/config/site";
-import { mergeCards, parseSukiConfig, type SukiCard, type SukiConfig } from "@/lib/suki";
+import { cleanNick, MAX_NICK, mergeCards, parseSukiConfig, type SukiCard, type SukiConfig } from "@/lib/suki";
 
 /**
  * The "Suki Cards" tab: one row per customer in the tenant's own sheet.
@@ -141,7 +141,10 @@ export interface PublicSukiCard { card: SukiCard; cfg: SukiConfig; brand: string
 interface Shop { cards: SukiCard[]; cfg: SukiConfig; brand: string; logo: string; on: boolean }
 
 // Someone refreshing the page again and again must not use up the Google quota.
-const shops = new Map<string, { at: number; shop: Promise<Shop> }>();
+// On globalThis: Next bundles the page and the rename action separately, and a
+// new name must clear the page's copy too.
+const kept = globalThis as typeof globalThis & { __sukiShops?: Map<string, { at: number; shop: Promise<Shop> }> };
+const shops: NonNullable<typeof kept.__sukiShops> = (kept.__sukiShops ??= new Map());
 const SHOP_TTL_MS = 15_000;
 
 async function readShop(doc: GoogleSpreadsheet): Promise<Shop> {
@@ -163,15 +166,17 @@ async function readShop(doc: GoogleSpreadsheet): Promise<Shop> {
   };
 }
 
+async function shopSheetId(tenantId: string): Promise<string | null> {
+  if (!isMultiTenant()) return process.env.GOOGLE_SHEET_ID || SHEET_ID;
+  const tenant = await getTenantById(tenantId);
+  return tenant?.active ? tenant.sheetId : null;
+}
+
 /** The card behind a private link, or null. Reads only; never creates or changes anything. */
 export async function readPublicCard(tenantId: string, code: string): Promise<PublicSukiCard | null> {
   if (!/^[\w-]{16,40}$/.test(code)) return null;
-  let sheetId = process.env.GOOGLE_SHEET_ID || SHEET_ID;
-  if (isMultiTenant()) {
-    const tenant = await getTenantById(tenantId);
-    if (!tenant?.active) return null;
-    sheetId = tenant.sheetId;
-  }
+  const sheetId = await shopSheetId(tenantId);
+  if (!sheetId) return null;
   let hit = shops.get(sheetId);
   if (!hit || Date.now() - hit.at > SHOP_TTL_MS) {
     hit = { at: Date.now(), shop: getSpreadsheetById(sheetId).then(readShop) };
@@ -181,4 +186,32 @@ export async function readPublicCard(tenantId: string, code: string): Promise<Pu
   const { on, cards, ...rest } = await hit.shop;
   const card = on ? cards.find((c) => c.links?.includes(code)) : undefined;
   return card ? { card, ...rest } : null;
+}
+
+const RENAMES_A_DAY = 5;
+
+/**
+ * The customer behind a private link changes the name shown on their card.
+ * Nothing else can be changed without signing in, and orders keep their name.
+ */
+export async function renamePublicCard(tenantId: string, code: string, typed: string): Promise<{ name?: string; error?: string }> {
+  const nick = cleanNick(typed);
+  if (!nick) return { error: `Use letters and numbers only, up to ${MAX_NICK}.` };
+  if (!(await readPublicCard(tenantId, code))) return { error: "This card link does not work. Ask the shop to send you a new one." };
+  const sheetId = (await shopSheetId(tenantId))!;
+  return withSheetWriteLock(async () => {
+    const ws = (await getSpreadsheetById(sheetId)).sheetsByTitle[TAB];
+    const rows = await ws.getRows();
+    const card = toCards(rows, true).find((c) => c.links?.includes(code));
+    if (!card) return { error: "This card link does not work. Ask the shop to send you a new one." };
+    if ((card.nick || card.name) === nick) return { name: nick };
+    const dayAgo = new Date(Date.now() - 864e5).toISOString();
+    const recent = (card.nickAt ?? []).filter((t) => t > dayAgo);
+    if (recent.length >= RENAMES_A_DAY) return { error: "You changed the name many times today. Try again tomorrow." };
+    if (nick === card.name) delete card.nick; else card.nick = nick;
+    card.nickAt = [...recent, new Date().toISOString()];
+    await writeCard(ws, rows, card, "customer");
+    shops.delete(sheetId);
+    return { name: nick };
+  });
 }

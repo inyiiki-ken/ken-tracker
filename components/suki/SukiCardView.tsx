@@ -10,7 +10,7 @@ export default function SukiCardView({ s, cfg, print, link }: { s: SukiState; cf
   const { settings, invoiceLogo, headerLogo } = useBrand();
   return (
     <SukiCardFace
-      name={s.name} count={s.count} rewards={cfg.rewards.map(r => r.n)} resellerId={s.card?.unlock?.id}
+      name={s.card?.nick || s.name} count={s.count} rewards={cfg.rewards.map(r => r.n)} resellerId={s.card?.unlock?.id}
       grams={gramsPerStamp(cfg, todayLocalISO())} shop={settings.companyName} logo={invoiceLogo || headerLogo} print={print} link={link}
     />
   );

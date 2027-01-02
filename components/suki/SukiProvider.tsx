@@ -48,7 +48,8 @@ export interface SukiCtx {
   reload: () => void;
   onRefresh: () => Promise<void> | void;
   onUpdate: (rowId: number, fields: Partial<DatabaseRowType>) => Promise<void>;
-  numberInvoice: (rows: DatabaseRowType[]) => Promise<void>;
+  /** `number`: the invoice these items join, else a new one is made. */
+  numberInvoice: (rows: DatabaseRowType[], number?: string) => Promise<void>;
   userEmail?: string;
 }
 
@@ -199,10 +200,10 @@ function Active({ records, roles, userEmail, onRefresh, onUpdate, onBulkUpdate, 
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Not saved. Try again.'); return false; }
   }, []);
   /** One invoice number for all items of a walk-in, made the same way as Admin's "Gen". */
-  const numberInvoice = useCallback(async (rows: DatabaseRowType[]) => {
+  const numberInvoice = useCallback(async (rows: DatabaseRowType[], number?: string) => {
     const r = rows[0];
     const [y, m, d] = takenDay(r).split('-');
-    const { invoiceNumber } = await generateInvoiceNumber({ prefix: `${m}${d}${y.slice(2)}`, recordId: r.id, dateOfLive: r.dateOfLive || '', minerName: r.minerName || '', rowKey: r.rowKey || undefined });
+    const { invoiceNumber } = number ? { invoiceNumber: number } : await generateInvoiceNumber({ prefix: `${m}${d}${y.slice(2)}`, recordId: r.id, dateOfLive: r.dateOfLive || '', minerName: r.minerName || '', rowKey: r.rowKey || undefined });
     await onBulkUpdate(rows.map(x => ({ rowId: x.id, fields: { pureWeight: invoiceNumber, invoiceNumber } })));
   }, [onBulkUpdate]);
 
