@@ -35,6 +35,7 @@ export async function syncSukiCounts(params: { counts: { key: string; name: stri
 export type SukiOp =
   | { op: "create"; name: string; phone: string; waOk: boolean }
   | { op: "ownName" }
+  | { op: "askedName"; name: string; ok: boolean }
   | { op: "give"; n: number; text: string }
   | { op: "unlock"; prefix: string }
   | { op: "keep" }
@@ -47,6 +48,7 @@ const ROLES_FOR: Partial<Record<SukiOp["op"], string[]>> = {
   keep: ["super_admin", "admin"],
   fix: ["super_admin", "admin"],
   remove: ["super_admin"],
+  askedName: ["super_admin", "admin"],
 };
 
 /** Code of a private card link: 96 random bits, so it can't be guessed. */
@@ -75,6 +77,14 @@ export async function updateSukiCard(params: { key: string; name: string; change
         break;
       case "ownName":
         delete card.nick;
+        break;
+      case "askedName":
+        // Another PC answered first, or the customer asked for another name meanwhile.
+        if (!card.ask) throw new Error("This name was already answered.");
+        if (card.ask.name !== change.name) throw new Error(`The customer now asks for "${card.ask.name}". Look again.`);
+        if (change.ok) { if (card.ask.name === card.name) delete card.nick; else card.nick = card.ask.name; delete card.askNo; }
+        else card.askNo = card.ask.name;
+        delete card.ask;
         break;
       case "give": {
         const since = restartedOn(card);

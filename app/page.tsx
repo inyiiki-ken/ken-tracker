@@ -55,6 +55,7 @@ import { autoStageDates, fulfilmentStage } from '@/lib/fulfilment';
 import { shipmentIdentityFor } from '@/lib/calculations';
 import { liverKey } from '@/lib/pulloutRequests';
 import { SukiProvider } from '@/components/suki/SukiProvider';
+import SukiNameAsks, { SukiAskCount } from '@/components/suki/SukiNameAsk';
 import SukiTab from '@/components/suki/SukiTab';
 import { useLiveSync } from '@/lib/useLiveSync';
 import { APP_VERSION } from '@/lib/appVersion';
@@ -559,7 +560,7 @@ function AppContent() {
             >
               <tab.Icon className="h-3.5 w-3.5" />
               <span>{tab.label}</span>
-
+              {tab.key === 'suki' && <SukiAskCount />}
             </button>
           ))}
         </div>
@@ -573,6 +574,7 @@ function AppContent() {
             </button>
           </div>
         )}
+        <SukiNameAsks />
       </div>
 
       {/* This device is behind: tell them how to catch up. */}
