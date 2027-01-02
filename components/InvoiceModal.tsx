@@ -15,7 +15,7 @@ import { parseDateRobust } from '@/lib/calculations';
 import { toast } from 'sonner';
 import { ORDER_BOXES, OrderBox, isStillWithAdmin, orderBox, shipmentDay } from '@/lib/fulfilment';
 import { formatDate } from '@/lib/formatters';
-import { buildAccount, groupAccounts, pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
+import { buildAccount, groupAccounts, paymentsByAccount, pendingBatchLabel, type AccountBatch } from '@/lib/accountsLedger';
 
 interface Props {
   records: DatabaseRowType[];
@@ -105,8 +105,9 @@ export default function InvoiceModal({ records, onClose, initialBox, priorRecord
   const derivedAccount = useMemo(() => {
     if (accountBatches || !accountRecords?.length || !records.length) return undefined;
     const ids = new Set(records.map(r => r.id));
-    for (const [key, rows] of groupAccounts(accountRecords)) {
-      if (rows.some(r => ids.has(r.id))) return buildAccount(key, rows);
+    const groups = groupAccounts(accountRecords);
+    for (const [key, rows] of groups) {
+      if (rows.some(r => ids.has(r.id))) return buildAccount(key, rows, paymentsByAccount(groups).get(key) || []);
     }
     return undefined;
   }, [accountBatches, accountRecords, records]);

@@ -9,7 +9,7 @@ import { DATABASE_HEADERS } from './sheet-config';
 import { invalidateActiveRows } from './tenant-context';
 import { createHash } from 'crypto';
 import { readShipmentPayments, PAYMENT_HEADERS, PAYMENT_TAB } from './shipmentPaymentStore';
-import { groupAccounts, accountBatchIdentity, creditOverridePrefix, REFUNDED_MARK } from '@/lib/accountsLedger';
+import { groupAccounts, accountBatchIdentity, creditOverridePrefix, findCreditOverride, REFUNDED_MARK } from '@/lib/accountsLedger';
 import { fulfilmentStage } from '@/lib/fulfilment';
 import { allocatePayment, paymentFingerprint, type ShipmentPayment, type ShipmentPaymentInput, type ShipmentPaymentUpdateInput } from '@/lib/shipmentPayments';
 import type { DatabaseRowType } from '@/types';
@@ -38,12 +38,13 @@ export async function setShipmentStoreCredit(input: {
   }
   const db = await readDatabase();
   const timezoneOffsetMs = await paymentTimezoneOffset();
-  const batch = groupAccounts(db.records).get(accountKey)?.filter(r =>
+  const batch = groupAccounts(db.records, await readShipmentPayments()).get(accountKey)?.filter(r =>
     fulfilmentStage(r.status) !== 'excluded' && accountBatchIdentity(r, timezoneOffsetMs).key === batchKey);
   if (!batch?.length) throw new Error('Shipment changed. Refresh and try again.');
   const prefix = creditOverridePrefix(accountKey, batchKey);
-  const saved = batch.find(r => r.storeCreditOverride?.startsWith(prefix));
-  if ((saved ? Number(saved.storeCreditOverride!.slice(prefix.length)) : null) !== previous) {
+  const found = findCreditOverride(batch, accountKey, batchKey);
+  const saved = found?.row;
+  if ((found ? Number(found.row.storeCreditOverride!.slice(found.prefix.length)) : null) !== previous) {
     throw new Error('Store credit changed. Refresh and try again.');
   }
   if (!saved && amount === null) return;
@@ -126,7 +127,11 @@ export async function updateShipmentPayment(input: ShipmentPaymentUpdateInput): 
     const changes: string[] = [];
     if (input.items) {
       const db = await readDatabase();
-      const customer = groupAccounts(db.records).get(old.accountKey);
+      // The account's key can change after the payment (an item left "Reseller"):
+      // then it is the account holding the payment's items.
+      const groups = groupAccounts(db.records, await readShipmentPayments());
+      const owns = (rows: DatabaseRowType[]) => rows.some(r => old.allocations.some(a => a.rowKey === r.rowKey));
+      const customer = groups.get(old.accountKey) ?? [...groups.values()].find(owns);
       if (!customer) throw new Error('Customer changed. Refresh and try again.');
       const tz = await paymentTimezoneOffset();
       const live = customer.filter(r => fulfilmentStage(r.status) !== 'excluded');
@@ -256,7 +261,8 @@ export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<S
       || !input.method?.trim() || input.method.length > 100 || input.reference.length > 500
       || !Array.isArray(input.items) || !input.items.length || input.items.length > 500) throw new Error('Check the payment amount, date and selected items.');
     const requestSignature = createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    const existing = (await readShipmentPayments()).find(p => p.id === input.id);
+    const payments = await readShipmentPayments();
+    const existing = payments.find(p => p.id === input.id);
     if (existing) {
       if (existing.requestSignature !== requestSignature) {
         throw new Error('This payment was already saved with different details. Refresh before entering another.');
@@ -264,7 +270,7 @@ export async function addShipmentPayment(input: ShipmentPaymentInput): Promise<S
       return existing;
     }
     const db = await readDatabase();
-    const customer = groupAccounts(db.records).get(input.accountKey);
+    const customer = groupAccounts(db.records, payments).get(input.accountKey);
     if (!customer) throw new Error('Customer changed. Refresh and try again.');
     const timezoneOffsetMs = await paymentTimezoneOffset();
     const currentBatch = customer.filter(r => fulfilmentStage(r.status) !== 'excluded' && accountBatchIdentity(r, timezoneOffsetMs).key === input.batchKey);

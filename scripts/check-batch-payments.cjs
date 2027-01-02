@@ -22,7 +22,7 @@ const { applyPricingConfig } = require('../lib/pricingConfig.ts');
 // Payments recorded on a whole batch (mode 'batch'): no per-item shares.
 const { applyBatchPayments, setKnownBatchPayments } = require('../lib/accountsLedger.ts');
 const { attachShipmentPayments } = require('../lib/shipmentPayments.ts');
-applyPricingConfig(JSON.stringify({ shipping: { international: 450 } }));
+applyPricingConfig(JSON.stringify({ shippingFeeInternational: 450 }));
 const item = (id, extra = {}) => ({ id, rowKey: 'k' + id, minerName: 'Mai', customerId: 'M1', grams: 1, clientRate: 100,
   itemDescription: 'Item ' + id, dateOfLive: '2026-11-20', status: 'For International Shipment', currency: 'AED',
   modeOfPayment: 'Bank Transfer AED', freeSf: 'TRUE', ...extra });
@@ -162,6 +162,55 @@ ok('a shared payment changed to whole batch ignores its old shares', () => {
   assert.equal(a.cancelledCredit, 0);
   assert.equal(a.batches[0].paid, 300);
   assert.equal(a.batches[0].overpaid, 100);
+});
+
+// Rosilly Tanate, 2 Jan 2027: 20 items under two customer IDs, joined by name only
+// while one item was "Reseller". Moving it to For International Shipment split her
+// in two, each half with the full payments and its own AED 450 shipping.
+const rosilly = status => [
+  ...Array.from({ length: 19 }, (_, i) => item(i + 1, { minerName: 'ROSILLY TANATE', customerId: 'R1', freeSf: '', locationOfMiner: 'International', clientRate: i ? 1000 : 4972 })),
+  item(20, { minerName: 'ROSILLY TANATE', customerId: 'R2', freeSf: '', locationOfMiner: 'International', clientRate: 199, status }),
+];
+const rosillyPaid = [['2026-10-01', 2575], ['2026-10-07', 5099.64], ['2026-10-08', 2046], ['2026-11-15', 5100.63], ['2026-12-18', 5142.73], ['2026-12-31', 3559.25]]
+  .map(([d, amt], i) => pay('r' + i, amt, d, Array.from({ length: 20 }, (_, k) => 'k' + (k + 1)), { accountKey: 'reseller:ROSILLY TANATE' }));
+
+ok('moving the last Reseller item keeps one account: payments and shipping count once', () => {
+  const b = acct(rosilly('For International Shipment'), rosillyPaid).batches;
+  assert.equal(b.length, 1);
+  assert.equal(b[0].records.length, 20);
+  assert.equal(b[0].shipping, 450);
+  assert.equal(b[0].charges, 23621);
+  assert.equal(b[0].paid, 23523.25);
+  assert.equal(b[0].due, 97.75);
+  assert.equal(b[0].overpaid, 0);
+  const rows = applyBatchPayments(rosilly('For International Shipment'), rosillyPaid);
+  assert.equal(Math.round(rows.reduce((t, r) => t + (r.batchPaymentAED || 0), 0) * 100), 2352325);
+  assert.equal(acct(rosilly('Reseller'), rosillyPaid).records.length, 20);
+});
+
+ok('an older shared payment also keeps its items in one account', () => {
+  setKnownBatchPayments([{ ...rosillyPaid[0], mode: undefined }]);
+  assert.equal(buildAccounts(rosilly('For International Shipment'), []).length, 1);
+  setKnownBatchPayments([]);
+});
+
+ok('a payment whose items now sit under two different names counts on one account only', () => {
+  const a = buildAccounts([item(1), item(2), item(3, { minerName: 'Ana', customerId: 'A1' })], [pay('p1', 250, '2026-11-14', ['k1', 'k2', 'k3'], { accountKey: 'reseller:OLD' })]);
+  assert.equal(a.length, 2);
+  assert.deepEqual(a.map(x => x.paid), [250, 0]);
+});
+
+ok('namesakes without a common payment stay separate; joined accounts keep hand-set credit', () => {
+  const two = [item(1), item(2), item(3, { customerId: 'M2', status: 'Dispatched', shipmentId: 's1', dispatchDate: '2026-12-01T10:00:00Z', storeCreditOverride: creditOverridePrefix('customer:M2', 's1') + '40' })];
+  assert.equal(buildAccounts(two, [pay('p1', 50, '2026-11-14', ['k1', 'k2'])]).length, 2);
+  const a = acct(two, [pay('p1', 250, '2026-11-14', ['k1', 'k2', 'k3'])]);
+  assert.equal(a.key, 'customer:M1');
+  assert.equal(a.batches.find(b => b.key === 's1').creditOverride, 40);
+});
+
+ok('a payment whose items were deleted stays with the joined account', () => {
+  const a = acct([item(1), item(2), item(3, { customerId: 'M2' })], [pay('p1', 50, '2026-11-14', ['k1', 'k3']), pay('p2', 30, '2026-11-15', ['gone'], { accountKey: 'customer:M2' })]);
+  assert.equal(a.paid, 80);
 });
 
 console.log(n + ' batch payment checks passed.');

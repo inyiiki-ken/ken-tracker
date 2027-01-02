@@ -17,8 +17,12 @@ export function isAccountsRelevant(r: DatabaseRowType): boolean {
 }
 
 /** Reseller imports can retain the end buyer's ID. Only an explicitly billed
- * reseller name bridges those IDs; ordinary namesakes remain separate. */
-export function groupAccounts(records: DatabaseRowType[]): Map<string, DatabaseRowType[]> {
+ * reseller name bridges those IDs; ordinary namesakes remain separate.
+ * A payment recorded on items of the same name under two IDs also joins them:
+ * staff took that money for all of them together. Without this, moving the last
+ * "Reseller" item to a "For …" status split the customer in two and each half
+ * showed the full payments and its own shipping fee. */
+export function groupAccounts(records: DatabaseRowType[], payments: ShipmentPayment[] = knownPayments()): Map<string, DatabaseRowType[]> {
   const resellerNames = new Set(records.filter(r => /reseller/i.test(r.status || '')
     || /Reseller invoice \| Billed to /i.test(r.auditTrail || '')).map(r => normalize(r.minerName)).filter(Boolean));
   const groups = new Map<string, DatabaseRowType[]>();
@@ -29,7 +33,53 @@ export function groupAccounts(records: DatabaseRowType[]): Map<string, DatabaseR
     group.push(r);
     groups.set(key, group);
   }
-  return groups;
+  return joinByPayments(groups, payments);
+}
+
+function joinByPayments(groups: Map<string, DatabaseRowType[]>, payments: ShipmentPayment[]): Map<string, DatabaseRowType[]> {
+  const active = payments.filter(p => !p.deletedAt)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  if (!active.length) return groups;
+  const keyOfRow = new Map<string, string>();
+  for (const [key, rows] of groups) for (const r of rows) if (r.rowKey) keyOfRow.set(r.rowKey, key);
+  const nameOf = (key: string) => normalize(groups.get(key)!.find(r => r.minerName?.trim())?.minerName);
+  const joined = new Map<string, string>();
+  const root = (key: string): string => { let k = key; while (joined.has(k)) k = joined.get(k)!; return k; };
+  for (const p of active) {
+    const keys = [...new Set(p.allocations.map(a => keyOfRow.get(a.rowKey)).filter((k): k is string => !!k))];
+    if (groups.has(p.accountKey) && !keys.includes(p.accountKey)) keys.push(p.accountKey);
+    for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+      const a = root(keys[i]), b = root(keys[j]);
+      const name = nameOf(keys[i]);
+      if (a === b || !name || name !== nameOf(keys[j])) continue;
+      // The account with more items keeps its key.
+      const size = groups.get(b)!.length - groups.get(a)!.length || a.localeCompare(b);
+      if (size > 0) joined.set(a, b); else joined.set(b, a);
+    }
+  }
+  if (!joined.size) return groups;
+  const out = new Map<string, DatabaseRowType[]>();
+  for (const [key, rows] of groups) { const k = root(key); out.set(k, [...(out.get(k) || []), ...rows]); }
+  return out;
+}
+
+/** The batch payments of each account. Every payment goes to exactly one
+ * account, even when its items now sit under different customers. */
+export function paymentsByAccount(groups: Map<string, DatabaseRowType[]>, payments: ShipmentPayment[] = knownBatchPayments): Map<string, ShipmentPayment[]> {
+  const keyOfRow = new Map<string, string>();
+  for (const [key, rows] of groups) for (const r of rows) if (r.rowKey) keyOfRow.set(r.rowKey, key);
+  const out = new Map<string, ShipmentPayment[]>();
+  for (const p of payments) {
+    const counts = new Map<string, number>();
+    for (const a of p.allocations) { const k = keyOfRow.get(a.rowKey); if (k) counts.set(k, (counts.get(k) || 0) + 1); }
+    // Items gone from the sheet: the account the payment was made on, under its key now.
+    const owner = counts.has(p.accountKey) || (!counts.size && groups.has(p.accountKey)) ? p.accountKey
+      : counts.size ? [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]
+      : [...groups].find(([, rows]) => rows.some(r => `customer:${customerKey(r)}` === p.accountKey))?.[0];
+    if (!owner) continue;
+    out.set(owner, [...(out.get(owner) || []), owner === p.accountKey ? p : { ...p, accountKey: owner }]);
+  }
+  return out;
 }
 
 export interface AccountBatch {
@@ -91,6 +141,20 @@ export function creditOverridePrefix(accountKey: string, batchKey: string): stri
   return JSON.stringify([accountKey, batchKey]) + '|';
 }
 
+/** The row holding a batch's hand-set store credit, and its text prefix. An
+ * account joined from several customer IDs also finds the credit saved under
+ * any of those IDs. */
+export function findCreditOverride(rows: DatabaseRowType[], accountKey: string, batchKey: string): { row: DatabaseRowType; prefix: string } | undefined {
+  const keys = new Set([accountKey]);
+  if (accountKey.startsWith('customer:')) for (const r of rows) keys.add(`customer:${customerKey(r)}`);
+  for (const key of keys) {
+    const prefix = creditOverridePrefix(key, batchKey);
+    const row = rows.find(r => r.storeCreditOverride?.startsWith(prefix));
+    if (row) return { row, prefix };
+  }
+  return undefined;
+}
+
 export function accountBatchIdentity(r: DatabaseRowType, timezoneOffsetMs?: number): { key: string; date?: string; pending: boolean; uncertain: boolean } {
   const stage = fulfilmentStage(r.status);
   const shipped = stage === 'dispatched' || stage === 'delivered';
@@ -119,6 +183,7 @@ export function setKnownBatchPayments(payments: ShipmentPayment[] | null | undef
   knownBatchPayments = active.filter(isBatchPayment);
   knownSharedPayments = active.filter(p => !isBatchPayment(p));
 }
+const knownPayments = () => [...knownBatchPayments, ...knownSharedPayments];
 export function getKnownBatchPayments(): ShipmentPayment[] { return knownBatchPayments; }
 
 const withoutBatchMoney = (r: DatabaseRowType): DatabaseRowType => (r.batchPaymentAED ? { ...r, batchPaymentAED: 0 } : r);
@@ -187,8 +252,10 @@ export function applyBatchPayments(records: DatabaseRowType[], payments: Shipmen
   const active = payments.filter(p => isBatchPayment(p) && !p.deletedAt);
   if (!active.length && !records.some(isTabbyCovered)) return records.some(r => r.batchPaymentAED) ? records.map(withoutBatchMoney) : records;
   const amounts = new Map<number, number>();
-  for (const [key, rows] of groupAccounts(records)) {
-    const account = buildAccount(key, rows, active);
+  const groups = groupAccounts(records, [...active, ...knownSharedPayments]);
+  const owned = paymentsByAccount(groups, active);
+  for (const [key, rows] of groups) {
+    const account = buildAccount(key, rows, owned.get(key) || []);
     for (const batch of account.batches) {
       if (!batch.records.length) continue;
       const need = new Map(batch.records.map(r => [r.id, Math.round(itemNeed(withoutBatchMoney(r)) * 100)]));
@@ -301,9 +368,8 @@ export function buildAccount(key: string, input: DatabaseRowType[], batchPayment
       batch.due = cents(Math.max(0, remaining - batch.cancelledCreditUsed - batch.creditUsed));
       batch.calculatedCredit = cents(Math.max(0, -remaining));
     }
-    const prefix = creditOverridePrefix(key, batch.key);
-    const saved = batch.records.find(r => r.storeCreditOverride?.startsWith(prefix))?.storeCreditOverride;
-    const override = saved?.slice(prefix.length);
+    const saved = findCreditOverride(batch.records, key, batch.key);
+    const override = saved?.row.storeCreditOverride?.slice(saved.prefix.length);
     if (override && /^\d+$/.test(override) && Number(override) <= 100000000) batch.creditOverride = Number(override);
     // Money paid on the whole batch stays with it: above its charges it shows as
     // overpaid and only becomes store credit when staff move it (Edit store credit).
@@ -331,6 +397,8 @@ export function pendingBatchLabel(batch: Pick<AccountBatch, 'key'>): string {
 }
 
 export function buildAccounts(records: DatabaseRowType[], batchPayments: ShipmentPayment[] = knownBatchPayments): CustomerAccount[] {
-  return [...groupAccounts(records)].map(([key, rows]) => buildAccount(key, rows, batchPayments))
+  const groups = groupAccounts(records, [...batchPayments, ...knownSharedPayments]);
+  const owned = paymentsByAccount(groups, batchPayments);
+  return [...groups].map(([key, rows]) => buildAccount(key, rows, owned.get(key) || []))
     .filter(a => a.records.length > 0 || a.excludedPayments.length > 0);
 }
